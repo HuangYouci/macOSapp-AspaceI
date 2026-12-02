@@ -1,8 +1,8 @@
 # AspaceI 架構概覽
 
-最後更新日期：2026-11-06
+最後更新日期：2026-12-02
 
-對應功能／commit：實例登入自動偵測（Claude 讀桌面版 token 快取、Codex 讀實例 auth.json，實例登入的帳號 AspaceI 不再換新）；任務管理拿掉快捷鍵與子頁、改在設定主頁選螢幕按開始；螢幕全黑只在按下滑鼠或按鍵時結束；螢幕全黑（設定 > 一般）；任務管理側欄加上重置倒數、忙碌的 App 不再從側欄掉出去；複本有程序在跑時不換掉（Dock 幽靈格）；任務管理跟著螢幕互換換過去；任務管理模式（設定 > 一般）、螢幕互換（設定 > 一般）、設定頁收成二級頁；移除 GitHub Copilot；用量分頁（見 `usage-stats/overview.md`）；popup 捲動區貼齊四邊（上下列改為安全區列）、實例執行狀態改在背景更新；menu bar 帳號數量不設上限、額度類型可選（段／週／月／段+週／最少）、帳號或實例變更時重做未執行實例的圖示；Claude 實例（含預設）不顯示自己的 menu bar 圖示；複本受「App 管理」保護改為重新複製而非原地重畫圖示、從 Dock 點複本時叫出已在跑的實例；同平台實例一起更新、三字短名稱撞名規則（menu bar 與實例圖示共用）；非預設實例改用 App 複本（Dock 圖示右下角標短名稱）；多開與 App 自動更新衝突（更新並重開、預設實例改用 `open -n`）；Claude 實例自動辨識登入帳號、實例刪除入口修正（列尾選單、整列右鍵、二次確認）；Antigravity 切換改寫登入 Keychain、寫入驗證與空殼憑證防線、Gemini 額度群組與 5h 時窗修正、同 email 帳號合併
+對應功能／commit：Antigravity 額度摘要沒有 Gemini 群組時改用 Claude／GPT 群組；實例登入自動偵測（Claude 讀桌面版 token 快取、Codex 讀實例 auth.json，實例登入的帳號 AspaceI 不再換新）；任務管理拿掉快捷鍵與子頁、改在設定主頁選螢幕按開始；螢幕全黑只在按下滑鼠或按鍵時結束；螢幕全黑（設定 > 一般）；任務管理側欄加上重置倒數、忙碌的 App 不再從側欄掉出去；複本有程序在跑時不換掉（Dock 幽靈格）；任務管理跟著螢幕互換換過去；任務管理模式（設定 > 一般）、螢幕互換（設定 > 一般）、設定頁收成二級頁；移除 GitHub Copilot；用量分頁（見 `usage-stats/overview.md`）；popup 捲動區貼齊四邊（上下列改為安全區列）、實例執行狀態改在背景更新；menu bar 帳號數量不設上限、額度類型可選（段／週／月／段+週／最少）、帳號或實例變更時重做未執行實例的圖示；Claude 實例（含預設）不顯示自己的 menu bar 圖示；複本受「App 管理」保護改為重新複製而非原地重畫圖示、從 Dock 點複本時叫出已在跑的實例；同平台實例一起更新、三字短名稱撞名規則（menu bar 與實例圖示共用）；非預設實例改用 App 複本（Dock 圖示右下角標短名稱）；多開與 App 自動更新衝突（更新並重開、預設實例改用 `open -n`）；Claude 實例自動辨識登入帳號、實例刪除入口修正（列尾選單、整列右鍵、二次確認）；Antigravity 切換改寫登入 Keychain、寫入驗證與空殼憑證防線、Gemini 額度群組與 5h 時窗修正、同 email 帳號合併
 
 ## 移除 GitHub Copilot（2026-10-12 決策）
 
@@ -80,7 +80,7 @@ AspaceI 採本機優先架構。畫面只呈現注入的帳號及額度狀態，
 | :--- | :--- | :--- |
 | Codex | `chatgpt.com/backend-api/wham/usage` | `primary_window`／`secondary_window` 依 `limit_window_seconds` 判定；Pro 等方案可能只有 7d |
 | Claude | `api.anthropic.com/api/oauth/usage` | `five_hour`、`seven_day` |
-| Antigravity | `<host>/v1internal:retrieveUserQuotaSummary`，host 見下 | 只取 Gemini 群組的 5h／7d；Claude/GPT 群組不提供；`disabled` 時窗略過。找不到 Gemini 群組就整筆丟棄，不退回第一個群組（否則會把 `3p-*` 的數字掛到 Gemini 欄位）。週限額用完時 5h 桶會回週的重置時間與被壓住的比例，此時視為 5h 未使用：顯示 100% 且不顯示倒數。判定沿用 cockpit-tools `getAntigravityQuotaDisplayItems`，但多要求 5h 的重置時間不早於週的——沒用過的 5h 視窗本來就回「現在 + 5 小時」，單看「距今超過五小時」會在邊界誤判而抹掉還在走的倒數（2026-09-18 實測：5h 重置 5.08 小時後、週重置 6.2 小時後，兩個都還沒被壓住） |
+| Antigravity | `<host>/v1internal:retrieveUserQuotaSummary`，host 見下 | 有 Gemini 群組就取它的 5h／7d，沒有才取 Claude/GPT 群組（`3p-*`）；兩組都沒有就整筆丟棄，不退回第一個群組。2026-12-02 實測 huangyouci0509（Pro）的摘要只剩 `3p-*` 一組，Gemini 改在 `fetchAvailableModels` 逐模型給單一 `remainingFraction`、沒有段／週之分，所以不拿來填段／週欄；同一天另一個 Pro 帳號仍有 Gemini 群組。`disabled` 時窗略過。週限額用完時 5h 桶會回週的重置時間與被壓住的比例，此時視為 5h 未使用：顯示 100% 且不顯示倒數。判定沿用 cockpit-tools `getAntigravityQuotaDisplayItems`，但多要求 5h 的重置時間不早於週的——沒用過的 5h 視窗本來就回「現在 + 5 小時」，單看「距今超過五小時」會在邊界誤判而抹掉還在走的倒數（2026-09-18 實測：5h 重置 5.08 小時後、週重置 6.2 小時後，兩個都還沒被壓住） |
 
 #### Antigravity 的後端有兩個
 

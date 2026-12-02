@@ -109,10 +109,15 @@ final class QuotaService: Sendable {
 
     static func parseAntigravityQuota(_ value: [String: Any], now: Date = .now) throws -> QuotaSnapshot {
         let groups = value["groups"] as? [[String: Any]] ?? []
-        // 找不到 Gemini 群組就不顯示。退回第一個群組會把 Claude／GPT（`3p-*`）的數字掛到 Gemini 欄位上。
-        guard let group = groups.first(where: { group in
-            (group["buckets"] as? [[String: Any]] ?? []).contains { ($0["bucketId"] as? String)?.hasPrefix("gemini") == true }
-        }) else { throw QuotaError.invalidResponse }
+        func group(prefix: String) -> [String: Any]? {
+            groups.first { group in
+                (group["buckets"] as? [[String: Any]] ?? []).contains { ($0["bucketId"] as? String)?.hasPrefix(prefix) == true }
+            }
+        }
+        // 有 Gemini 群組就用它；2026-12 起部分帳號的摘要只剩 Claude／GPT（`3p-*`）一組，
+        // Gemini 改成 fetchAvailableModels 裡逐模型的單一比例、沒有段／週之分，這時改顯示 `3p-*`。
+        // 兩組都沒有就不顯示，不退回第一個群組，免得把不認得的群組當成段／週。
+        guard let group = group(prefix: "gemini") ?? group(prefix: "3p") else { throw QuotaError.invalidResponse }
         var windows: [QuotaWindow] = []
         for bucket in group["buckets"] as? [[String: Any]] ?? [] {
             guard let id = bucket["bucketId"] as? String,
