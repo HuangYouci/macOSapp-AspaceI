@@ -66,16 +66,32 @@ struct QuotaServiceTests {
         #expect(result.windows.map(\.id).sorted() == ["gemini-5h", "gemini-weekly"])
     }
 
-    @Test("找不到 Gemini 群組時不退回第一個群組")
-    func rejectsAntigravityQuotaWithoutGeminiGroup() {
+    @Test("沒有 Gemini 群組時改用 Claude／GPT 群組")
+    func fallsBackToThirdPartyGroupWithoutGemini() throws {
+        let result = try QuotaService.parseAntigravityQuota([
+            "groups": [
+                [
+                    "displayName": "Claude and GPT models",
+                    "buckets": [
+                        ["bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0.42],
+                        ["bucketId": "3p-5h", "window": "5h", "remainingFraction": 0.77]
+                    ]
+                ]
+            ]
+        ])
+        #expect(result.primaryWindows.map(\.kind) == [.fiveHour, .week])
+        #expect(result.primaryWindows.map(\.remainingPercentage) == [77, 42])
+    }
+
+    @Test("不認得的群組不退回第一個群組")
+    func rejectsAntigravityQuotaWithUnknownGroup() {
         #expect(throws: QuotaError.self) {
             try QuotaService.parseAntigravityQuota([
                 "groups": [
                     [
-                        "displayName": "Claude and GPT models",
+                        "displayName": "Other",
                         "buckets": [
-                            ["bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0.42],
-                            ["bucketId": "3p-5h", "window": "5h", "remainingFraction": 0.77]
+                            ["bucketId": "other-weekly", "window": "weekly", "remainingFraction": 0.42]
                         ]
                     ]
                 ]
