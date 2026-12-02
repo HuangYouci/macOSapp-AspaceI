@@ -49,17 +49,27 @@ final class QuotaService: Sendable {
         let host = Self.antigravityHost(tierID: tierID ?? account.tierID, email: email)
         let project = string(in: root, paths: [["project_id"], ["token", "project_id"], ["projectId"]])
             ?? assist?["cloudaicompanionProject"] as? String
-        var request = URLRequest(url: try endpoint("\(host)/v1internal:retrieveUserQuotaSummary"))
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("antigravity", forHTTPHeaderField: "User-Agent")
-        request.httpBody = try JSONSerialization.data(withJSONObject: project.map { ["project": $0] } ?? [:])
-        var snapshot = try Self.parseAntigravityQuota(try await sendJSON(request))
+        let body = try JSONSerialization.data(withJSONObject: project.map { ["project": $0] } ?? [:])
+        let summary = try await sendJSON(antigravityRequest(host: host, method: "retrieveUserQuotaSummary", token: token, body: body))
+        // 摘要沒有 Gemini 群組的帳號，Gemini 額度只剩逐模型的比例，要另外問。
+        let modelQuota = Self.antigravitySummaryHasGemini(summary)
+            ? nil
+            : try await sendJSON(antigravityRequest(host: host, method: "retrieveUserQuota", token: token, body: body))
+        var snapshot = try Self.parseAntigravityQuota(summary, modelQuota: modelQuota)
         snapshot.identity = identity
         snapshot.tierID = tierID
         snapshot.plan = assist.flatMap(Self.parseAntigravityPlan) ?? account.planName
         return snapshot
+    }
+
+    private func antigravityRequest(host: String, method: String, token: String, body: Data) throws -> URLRequest {
+        var request = URLRequest(url: try endpoint("\(host)/v1internal:\(method)"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("antigravity", forHTTPHeaderField: "User-Agent")
+        request.httpBody = body
+        return request
     }
 
     private func antigravityCodeAssist(token: String, host: String) async -> [String: Any]? {
@@ -107,17 +117,37 @@ final class QuotaService: Sendable {
         return token
     }
 
-    static func parseAntigravityQuota(_ value: [String: Any], now: Date = .now) throws -> QuotaSnapshot {
-        let groups = value["groups"] as? [[String: Any]] ?? []
-        func group(prefix: String) -> [String: Any]? {
-            groups.first { group in
-                (group["buckets"] as? [[String: Any]] ?? []).contains { ($0["bucketId"] as? String)?.hasPrefix(prefix) == true }
-            }
+    static func antigravitySummaryHasGemini(_ summary: [String: Any]) -> Bool {
+        antigravityGroup(in: summary, prefix: "gemini") != nil
+    }
+
+    private static func antigravityGroup(in summary: [String: Any], prefix: String) -> [String: Any]? {
+        (summary["groups"] as? [[String: Any]] ?? []).first { group in
+            (group["buckets"] as? [[String: Any]] ?? []).contains { ($0["bucketId"] as? String)?.hasPrefix(prefix) == true }
         }
-        // 有 Gemini 群組就用它；2026-12 起部分帳號的摘要只剩 Claude／GPT（`3p-*`）一組，
-        // Gemini 改成 fetchAvailableModels 裡逐模型的單一比例、沒有段／週之分，這時改顯示 `3p-*`。
-        // 兩組都沒有就不顯示，不退回第一個群組，免得把不認得的群組當成段／週。
-        guard let group = group(prefix: "gemini") ?? group(prefix: "3p") else { throw QuotaError.invalidResponse }
+    }
+
+    /// 這一欄一律是 Gemini 的額度，來源依序為：
+    /// 1. 摘要的 Gemini 群組（段＋週）。
+    /// 2. 摘要沒有 Gemini 群組時，`retrieveUserQuota` 逐模型的單一比例。2026-12 起部分 Pro 帳號如此，
+    ///    官方 App 的額度頁也只剩 Claude／GPT 一組，Gemini 只在模型選單顯示。
+    /// 3. 兩者都沒有 Gemini 時才用 Claude／GPT 群組（`3p-*`），不退回其他不認得的群組。
+    static func parseAntigravityQuota(_ summary: [String: Any], modelQuota: [String: Any]? = nil, now: Date = .now) throws -> QuotaSnapshot {
+        let windows: [QuotaWindow]
+        if let group = antigravityGroup(in: summary, prefix: "gemini") {
+            windows = antigravityBucketWindows(group)
+        } else if let window = antigravityGeminiModelWindow(modelQuota, now: now) {
+            windows = [window]
+        } else if let group = antigravityGroup(in: summary, prefix: "3p") {
+            windows = antigravityBucketWindows(group)
+        } else {
+            windows = []
+        }
+        guard !windows.isEmpty else { throw QuotaError.invalidResponse }
+        return QuotaSnapshot(windows: Self.normalisingCappedFiveHour(windows, now: now), fetchedAt: .now)
+    }
+
+    private static func antigravityBucketWindows(_ group: [String: Any]) -> [QuotaWindow] {
         var windows: [QuotaWindow] = []
         for bucket in group["buckets"] as? [[String: Any]] ?? [] {
             guard let id = bucket["bucketId"] as? String,
@@ -137,8 +167,27 @@ final class QuotaService: Sendable {
                 kind: kind
             ))
         }
-        guard !windows.isEmpty else { throw QuotaError.invalidResponse }
-        return QuotaSnapshot(windows: Self.normalisingCappedFiveHour(windows, now: now), fetchedAt: .now)
+        return windows
+    }
+
+    /// 逐模型的比例沒有標時窗。2026-12-03 實測 Pro 帳號：Gemini 各模型同一個比例，重置時間正好是
+    /// 該段第一次使用加 5 小時，沒用過時是「現在 + 5 小時」，所以重置在五小時內（含誤差）算段，更遠才算週。
+    private static func antigravityGeminiModelWindow(_ modelQuota: [String: Any]?, now: Date) -> QuotaWindow? {
+        let buckets = (modelQuota?["buckets"] as? [[String: Any]] ?? []).filter {
+            ($0["modelId"] as? String)?.hasPrefix("gemini-") == true && $0["remainingFraction"] is NSNumber
+        }
+        guard let tightest = buckets.min(by: {
+            ($0["remainingFraction"] as? NSNumber)?.doubleValue ?? 1 < ($1["remainingFraction"] as? NSNumber)?.doubleValue ?? 1
+        }), let fraction = tightest["remainingFraction"] as? NSNumber else { return nil }
+        let resetsAt = (tightest["resetTime"] as? String).flatMap(parseISODate)
+        let kind: QuotaWindow.Kind = (resetsAt.map { $0.timeIntervalSince(now) <= 5 * 3_600 + 600 } ?? true) ? .fiveHour : .week
+        return QuotaWindow(
+            id: "gemini-models-\(kind.rawValue)",
+            title: kind.shortTitle,
+            remainingPercentage: Int((fraction.doubleValue * 100).rounded()),
+            resetsAt: resetsAt,
+            kind: kind
+        )
     }
 
     /// 週限額用完時，5h 桶會回週的重置時間與被壓住的比例，照抄會讓「段」欄倒數好幾天。
