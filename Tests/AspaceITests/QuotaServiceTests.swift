@@ -64,9 +64,51 @@ struct QuotaServiceTests {
         #expect(result.primaryWindows.map(\.kind) == [.fiveHour, .week])
         #expect(result.primaryWindows.map(\.remainingPercentage) == [99, 19])
         #expect(result.windows.map(\.id).sorted() == ["gemini-5h", "gemini-weekly"])
+        #expect(QuotaService.antigravitySummaryHasGemini(["groups": [["buckets": [["bucketId": "gemini-5h"]]]]]))
     }
 
-    @Test("沒有 Gemini 群組時改用 Claude／GPT 群組")
+    @Test("摘要沒有 Gemini 群組時改取逐模型的 Gemini 比例，不改看 Claude／GPT")
+    func usesGeminiModelQuotaWhenSummaryLacksGemini() throws {
+        // 2026-12-03 huangyouci0509（Pro）的真實回應形狀：摘要只剩 3p，Gemini 用掉 26%、1 小時後重置。
+        let now = Date(timeIntervalSince1970: 1_789_000_000)
+        let iso = ISO8601DateFormatter()
+        let summary: [String: Any] = [
+            "groups": [
+                [
+                    "displayName": "Claude and GPT models",
+                    "buckets": [
+                        ["bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 1],
+                        ["bucketId": "3p-5h", "window": "5h", "remainingFraction": 1]
+                    ]
+                ]
+            ]
+        ]
+        #expect(!QuotaService.antigravitySummaryHasGemini(summary))
+        let result = try QuotaService.parseAntigravityQuota(summary, modelQuota: [
+            "buckets": [
+                ["modelId": "claude-opus-5-5-high", "remainingFraction": 1, "resetTime": iso.string(from: now.addingTimeInterval(5 * 3_600))],
+                ["modelId": "gemini-3-flash", "remainingFraction": 0.74012965, "resetTime": iso.string(from: now.addingTimeInterval(3_600))],
+                ["modelId": "gemini-3.5-flash-lite", "remainingFraction": 0.74012965, "resetTime": iso.string(from: now.addingTimeInterval(3_600))],
+                ["modelId": "tab_flash_lite_preview", "remainingFraction": 1]
+            ]
+        ], now: now)
+        #expect(result.primaryWindows.map(\.kind) == [.fiveHour])
+        #expect(result.primaryWindows.map(\.remainingPercentage) == [74])
+        #expect(result.primaryWindows.first?.resetsAt == now.addingTimeInterval(3_600))
+    }
+
+    @Test("逐模型的 Gemini 比例重置在五小時之後時算週")
+    func classifiesGeminiModelQuotaByResetDistance() throws {
+        let now = Date(timeIntervalSince1970: 1_789_000_000)
+        let reset = ISO8601DateFormatter().string(from: now.addingTimeInterval(3 * 24 * 3_600))
+        let result = try QuotaService.parseAntigravityQuota(["groups": []], modelQuota: [
+            "buckets": [["modelId": "gemini-3-flash", "remainingFraction": 0.4, "resetTime": reset]]
+        ], now: now)
+        #expect(result.primaryWindows.map(\.kind) == [.week])
+        #expect(result.primaryWindows.map(\.remainingPercentage) == [40])
+    }
+
+    @Test("完全沒有 Gemini 額度時才用 Claude／GPT 群組")
     func fallsBackToThirdPartyGroupWithoutGemini() throws {
         let result = try QuotaService.parseAntigravityQuota([
             "groups": [
@@ -78,7 +120,7 @@ struct QuotaServiceTests {
                     ]
                 ]
             ]
-        ])
+        ], modelQuota: ["buckets": [["modelId": "claude-opus-5-5-high", "remainingFraction": 0.5]]])
         #expect(result.primaryWindows.map(\.kind) == [.fiveHour, .week])
         #expect(result.primaryWindows.map(\.remainingPercentage) == [77, 42])
     }
