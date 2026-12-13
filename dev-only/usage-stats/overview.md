@@ -1,8 +1,8 @@
 # 本機用量統計
 
-最後更新日期：2026-10-12
+最後更新日期：2026-12-13
 
-對應功能／commit：用量費用（API 牌價估算）與 CSV 匯出；popup「用量」分頁（今日每小時、7 日／30 日／全部每日、模型）；用量歷史由 AspaceI 自己保存；不分帳號
+對應功能／commit：價格表 2026-12-13 重抓（26.12.13）；用量費用（API 牌價估算）與 CSV 匯出；popup「用量」分頁（今日每小時、7 日／30 日／全部每日、模型）；用量歷史由 AspaceI 自己保存；不分帳號
 
 ## 資料來源
 
@@ -26,7 +26,7 @@ Copilot 與 Antigravity 未支援：這台 Mac 的 Copilot 沒有開 OTel 匯出
 
 畫面上的費用是「同樣用量照 API 牌價要多少錢」，不是訂閱實際付的金額。
 
-- **價格來源**：LiteLLM 的公開價格表 `model_prices_and_context_window.json`，與 ccusage 同源。由 `dev-only/usage-stats/update-pricing.py` 抓下來、只留 `claude-*` 與 `gpt-*`，產生 `Sources/AspaceI/Resources/Pricing/model-prices.json` 打包進 App；設定頁顯示來源與抓取日期。App 不在執行時連網抓價格。新模型上市或調價時重跑腳本再建置。只有 `chatgpt/` 前綴的模型（例如 `gpt-5.3-codex-spark`）若沒有單價就不估，畫面顯示「–」。
+- **價格來源**：LiteLLM 的公開價格表 `model_prices_and_context_window.json`，與 ccusage 同源。由 `dev-only/usage-stats/update-pricing.py` 抓下來、只留 `claude-*` 與 `gpt-*`，產生 `Sources/AspaceI/Resources/Pricing/model-prices.json` 打包進 App；設定頁顯示來源與抓取日期。App 不在執行時連網抓價格。新模型上市或調價時重跑腳本再建置。2026-12-13 重抓為 146 個模型（新增 claude-fable-5-2、gpt-6.2／6.3 系列等 18 個），這台 Mac 近兩週用到的 claude-opus-5-5、claude-sonnet-5-5、claude-haiku-5-5、claude-fable-5-2、gpt-6.3-astra 都查得到；Claude 四款與 Anthropic 官方價目核對一致。只有 `chatgpt/` 前綴的模型（例如 `gpt-5.3-codex-spark`）若沒有單價就不估，畫面顯示「–」。
 - **權威性**：LiteLLM 是社群維護的表，數字抄自各家官方價目頁；真正的權威只有 Anthropic／OpenAI 的價目頁與帳單。這裡能保證的是算法與 ccusage 一致。
 - **公式**（同 ccusage）：輸入×輸入價 + 輸出×輸出價 + 快取讀取×讀取價 + 5 分鐘快取寫入×寫入價 + 1 小時快取寫入×1 小時寫入價。快取沒有單價時，寫入以輸入×1.25、讀取以輸入×0.1、1 小時寫入以輸入×2 計。模型名稱帶日期尾碼（`-20251001`）查不到時去掉尾碼再查。
 - **長上下文**：價格表有 `*_above_<N>k_tokens` 的模型（目前是 GPT 系列的 272k），單次請求的輸入＋快取讀寫超過門檻時，整次改用較高的價格。Codex 的 priority／flex 服務層級沒有記錄，一律以標準價計。
