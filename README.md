@@ -6,7 +6,7 @@ AspaceI 是 macOS 選單列工具，集中管理 Claude、Codex、Antigravity �
 - 不建立主視窗、不顯示 Dock 圖示
 - 憑證只存在這台 Mac 的 Keychain，沒有 AspaceI 自己的伺服器
 
-目前版本：26.12.3　作者：Huang Youci
+目前版本：26.12.13　作者：Huang Youci
 
 ## 功能
 
@@ -29,7 +29,7 @@ AspaceI 是 macOS 選單列工具，集中管理 Claude、Codex、Antigravity �
 **加入帳號**有三種方式：
 
 | 方式 | Codex | Claude | Antigravity |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- |
 | 瀏覽器登入 | OpenAI OAuth | Claude OAuth（貼回授權碼） | Google OAuth |
 | 讀取這台 Mac | `~/.codex/auth.json` | Claude Code 的 Keychain 或 `~/.claude/.credentials.json` | `~/.gemini/jetski-standalone-oauth-token` |
 | 貼上或拖入 | `auth.json` 內容 | `.credentials.json` 內容、`sk-ant-oat…` | refresh token（`1//…`）或 token 檔 |
@@ -120,8 +120,13 @@ open /Applications/AspaceI.app
 ```bash
 git pull
 ./scripts/build-app.sh
+osascript -e 'tell application "AspaceI" to quit'
+rm -rf /Applications/AspaceI.app
 cp -R dist/AspaceI.app /Applications/
+open /Applications/AspaceI.app
 ```
+
+直接蓋過舊版會把兩版的檔案混在一起，簽章失效，所以先刪掉舊的 App。
 
 帳號與實例資料不在 App 內，更新不會遺失。
 
