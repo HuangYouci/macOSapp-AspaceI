@@ -1,7 +1,9 @@
 import Foundation
+import os
 
 final class QuotaService: Sendable {
     static let shared = QuotaService()
+    private static let logger = Logger(subsystem: "com.huangyouci.AspaceI", category: "Quota")
     private init() {}
 
     func fetch(for account: Account, credentialData: Data) async throws -> QuotaSnapshot {
@@ -330,10 +332,22 @@ final class QuotaService: Sendable {
         guard !Task.isCancelled else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw QuotaError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
+            Self.logFailure(request, response: http, body: data)
             if let failure { throw failure }
             throw http.statusCode == 401 || http.statusCode == 403 ? QuotaError.tokenExpired : QuotaError.requestFailed(http.statusCode)
         }
         return try jsonObject(data)
+    }
+
+    /// 畫面上只有狀態碼，分不出是帳號、方案還是頻率的問題；伺服器給的原因記進系統紀錄。
+    private static func logFailure(_ request: URLRequest, response: HTTPURLResponse, body: Data) {
+        let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        let error = root?["error"] as? [String: Any]
+        let reason = [error?["type"] ?? error?["status"], error?["message"] ?? root?["error_description"]]
+            .compactMap { $0 as? String }
+            .joined(separator: "：")
+        let retryAfter = response.value(forHTTPHeaderField: "Retry-After") ?? "–"
+        logger.error("QuotaService.sendJSON | \(request.url?.path() ?? "", privacy: .public) 回 \(response.statusCode)，Retry-After \(retryAfter, privacy: .public)，\(reason.prefix(200), privacy: .public)")
     }
 
     private func jsonObject(_ data: Data) throws -> [String: Any] {
