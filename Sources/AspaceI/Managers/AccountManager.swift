@@ -25,6 +25,8 @@ final class AccountManager {
     @ObservationIgnored private var didAutoImport = false
     @ObservationIgnored private var quotaRefreshInFlight = false
     @ObservationIgnored private var quotaRefreshPending = false
+    /// 被限流的帳號暫停到伺服器允許的時間，期間再問只會再被擋。
+    @ObservationIgnored private var quotaBackoff = QuotaBackoff()
     /// 每輪從實例資料夾重算；不存檔、不寫進 Keychain。
     @ObservationIgnored private var instanceBacking: [UUID: InstanceBacking] = [:]
     /// 各實例存放登入的資料夾，App 啟動時接上 `InstanceManager`。
@@ -305,6 +307,7 @@ final class AccountManager {
             let id = existing.map { accounts[$0].id } ?? UUID()
             let reference = "\(platform.rawValue).\(id.uuidString)"
             try keychainService.save(data, account: reference)
+            quotaBackoff.reset(id)
             if let existing {
                 accounts[existing].credentialReference = reference
                 accounts[existing].sourcePath = sourcePath
@@ -530,10 +533,11 @@ final class AccountManager {
     }
 
     private func refreshQuotasOnce() async {
-        for account in accounts {
+        for account in accounts where !quotaBackoff.isPaused(account.id) {
             guard !Task.isCancelled else { return }
             do {
                 let snapshot = try await quotaSnapshot(for: account)
+                quotaBackoff.reset(account.id)
                 guard let index = accounts.firstIndex(where: { $0.id == account.id }) else { continue }
                 accounts[index].quota = snapshot
                 if let identity = snapshot.identity { accounts[index].email = identity }
@@ -544,11 +548,22 @@ final class AccountManager {
             } catch is CancellationError {
                 return
             } catch {
+                if let retryAfter = Self.rateLimitDelay(error) {
+                    quotaBackoff.rateLimited(account.id, retryAfter: retryAfter)
+                }
                 guard let index = accounts.firstIndex(where: { $0.id == account.id }) else { continue }
                 accounts[index].lastError = error.localizedDescription
             }
         }
         persistAccounts()
+    }
+
+    /// 被限流時伺服器要求等的秒數；查額度與換發登入都可能被擋。不是限流的錯誤回傳 nil。
+    nonisolated static func rateLimitDelay(_ error: any Error) -> TimeInterval? {
+        switch error {
+        case QuotaError.rateLimited(let retryAfter), OAuthError.rateLimited(let retryAfter): retryAfter
+        default: nil
+        }
     }
 
     /// 實例登入著的帳號只用實例的 token，過期也不自己換新（換了會讓實例被登出）；其他帳號走 Keychain 裡的憑證。

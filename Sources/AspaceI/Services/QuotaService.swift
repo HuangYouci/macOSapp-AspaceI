@@ -1,9 +1,7 @@
 import Foundation
-import os
 
 final class QuotaService: Sendable {
     static let shared = QuotaService()
-    private static let logger = Logger(subsystem: "com.huangyouci.AspaceI", category: "Quota")
     private init() {}
 
     func fetch(for account: Account, credentialData: Data) async throws -> QuotaSnapshot {
@@ -114,7 +112,7 @@ final class QuotaService: Sendable {
             URLQueryItem(name: "grant_type", value: "refresh_token")
         ]
         request.httpBody = Data((components.percentEncodedQuery ?? "").utf8)
-        let value = try await sendJSON(request, failure: .tokenExpired)
+        let value = try await sendJSON(request, isTokenRequest: true)
         guard let token = value["access_token"] as? String, !token.isEmpty else { throw QuotaError.tokenExpired }
         return token
     }
@@ -327,27 +325,25 @@ final class QuotaService: Sendable {
         return url
     }
 
-    private func sendJSON(_ request: URLRequest, failure: QuotaError? = nil) async throws -> [String: Any] {
+    private func sendJSON(_ request: URLRequest, isTokenRequest: Bool = false) async throws -> [String: Any] {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard !Task.isCancelled else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw QuotaError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
-            Self.logFailure(request, response: http, body: data)
-            if let failure { throw failure }
-            throw http.statusCode == 401 || http.statusCode == 403 ? QuotaError.tokenExpired : QuotaError.requestFailed(http.statusCode)
+            HTTPFailure.log("QuotaService.sendJSON", request: request, response: http, body: data)
+            throw Self.error(for: http, isTokenRequest: isTokenRequest)
         }
         return try jsonObject(data)
     }
 
-    /// 畫面上只有狀態碼，分不出是帳號、方案還是頻率的問題；伺服器給的原因記進系統紀錄。
-    private static func logFailure(_ request: URLRequest, response: HTTPURLResponse, body: Data) {
-        let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-        let error = root?["error"] as? [String: Any]
-        let reason = [error?["type"] ?? error?["status"], error?["message"] ?? root?["error_description"]]
-            .compactMap { $0 as? String }
-            .joined(separator: "：")
-        let retryAfter = response.value(forHTTPHeaderField: "Retry-After") ?? "–"
-        logger.error("QuotaService.sendJSON | \(request.url?.path() ?? "", privacy: .public) 回 \(response.statusCode)，Retry-After \(retryAfter, privacy: .public)，\(reason.prefix(200), privacy: .public)")
+    /// 換發 token 時，refresh token 失效回的是 400；限流或伺服器故障不能說成憑證失效，否則會叫人白白重新登入。
+    static func error(for response: HTTPURLResponse, isTokenRequest: Bool = false) -> QuotaError {
+        switch response.statusCode {
+        case 401, 403: .tokenExpired
+        case 400 where isTokenRequest: .tokenExpired
+        case 429: .rateLimited(retryAfter: HTTPFailure.retryAfter(response))
+        default: .requestFailed(response.statusCode)
+        }
     }
 
     private func jsonObject(_ data: Data) throws -> [String: Any] {
@@ -373,9 +369,11 @@ final class QuotaService: Sendable {
     }
 }
 
-enum QuotaError: LocalizedError {
+enum QuotaError: LocalizedError, Equatable {
     case missingToken, invalidResponse, invalidEndpoint, tokenExpired, tokenCannotReadUsage, requestFailed(Int)
     case instanceSignedOut, instanceTokenExpired
+    /// 429；`retryAfter` 是伺服器要求等的秒數，沒給時為 0。
+    case rateLimited(retryAfter: TimeInterval)
     var errorDescription: String? {
         switch self {
         case .instanceSignedOut: "實例未登入"
@@ -386,6 +384,7 @@ enum QuotaError: LocalizedError {
         case .tokenExpired: "憑證已失效，請重新登入後再匯入"
         case .tokenCannotReadUsage: "這個 token 沒有讀取額度的權限，請改用瀏覽器登入"
         case .requestFailed(let status): "額度服務拒絕請求（\(status)）"
+        case .rateLimited: "額度服務拒絕請求（429）"
         }
     }
 }

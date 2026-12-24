@@ -380,16 +380,28 @@ final class OAuthService: Sendable {
     private func send(_ request: URLRequest, acceptsErrorBody: Bool) async throws -> [String: Any] {
         let (data, response) = try await URLSession.shared.data(for: request)
         try Task.checkCancellation()
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if (200..<300).contains(status) || acceptsErrorBody, let object { return object }
-        if status == 400 || status == 401 { throw OAuthError.rejected }
-        throw OAuthError.requestFailed(status)
+        guard let http else { throw OAuthError.invalidResponse }
+        HTTPFailure.log("OAuthService.send", request: request, response: http, body: data)
+        throw Self.error(for: http)
+    }
+
+    static func error(for response: HTTPURLResponse) -> OAuthError {
+        switch response.statusCode {
+        case 400, 401: .rejected
+        case 429: .rateLimited(retryAfter: HTTPFailure.retryAfter(response))
+        default: .requestFailed(response.statusCode)
+        }
     }
 }
 
 enum OAuthError: LocalizedError, Equatable {
     case callbackUnavailable, callbackPortInUse(UInt16), timedOut, denied, rejected, invalidResponse, missingRefreshToken, requestFailed(Int)
+    /// 429；`retryAfter` 是伺服器要求等的秒數，沒給時為 0。
+    case rateLimited(retryAfter: TimeInterval)
 
     var errorDescription: String? {
         switch self {
@@ -401,6 +413,7 @@ enum OAuthError: LocalizedError, Equatable {
         case .invalidResponse: "登入回應格式無法識別"
         case .missingRefreshToken: "此憑證沒有 refresh token"
         case .requestFailed(let status): "登入服務拒絕請求（\(status)）"
+        case .rateLimited: "登入服務拒絕請求（429）"
         }
     }
 }
