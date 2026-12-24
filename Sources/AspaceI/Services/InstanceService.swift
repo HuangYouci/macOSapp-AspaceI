@@ -43,7 +43,9 @@ final class InstanceService: Sendable {
     }
 
     func save(_ store: InstanceStoreFile) throws {
-        try JSONEncoder().encode(store).write(to: try storeURL(), options: [.atomic, .completeFileProtection])
+        let url = try storeURL()
+        try JSONEncoder().encode(store).write(to: url, options: [.atomic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     /// 以 `open -n` 啟動桌面 App；其他實例另外指定獨立資料夾。只在實例沒有執行時呼叫。
