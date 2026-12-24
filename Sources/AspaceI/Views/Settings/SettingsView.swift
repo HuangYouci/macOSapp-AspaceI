@@ -64,7 +64,7 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 rowDivider
-                SettingsForm.navigationRow("顯示的帳號", value: "\(settingsManager.menuBarAccountIDs.count)") { onOpen(.menuBarAccounts) }
+                SettingsForm.navigationRow("顯示的帳號", value: "\(accountManager.accounts.count { settingsManager.isShownInMenuBar($0.id) })") { onOpen(.menuBarAccounts) }
             }
 
             section("資料") {
