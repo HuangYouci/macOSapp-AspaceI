@@ -70,7 +70,7 @@ AspaceI 採本機優先架構。畫面只呈現注入的帳號及額度狀態，
 ## 資料流
 
 1. `CredentialImportService` 讀取既有憑證後立即交給 `KeychainService`，不輸出內容。
-2. `QuotaService` 在記憶體內取得 token 並轉換各平台回應。伺服器拒絕時，畫面只顯示狀態碼，原因與 Retry-After 記在系統紀錄（category `Quota`，不含 token）。
+2. `QuotaService` 在記憶體內取得 token 並轉換各平台回應。伺服器拒絕時，畫面只顯示狀態碼，原因與 Retry-After 記在系統紀錄（category `Quota`，不含 token）。被限流（429）的帳號由 `QuotaBackoff` 逐帳號暫停：等 Retry-After 與自己的遞增間隔（10 分鐘起、每次加倍、最多 1 小時）兩者較長的，手動更新也不繞過；問成功或重新登入就歸零。只記在記憶體，重開 App 會再問一次。三個平台查額度與背景換發登入都適用；Antigravity 換發登入只有 400／401／403 才顯示憑證失效。
 3. `AccountManager` 協調匯入、額度與非敏感資料保存。
 4. `ExecutableLocatorService` 只做唯讀路徑探測，回傳各平台預設可執行檔位置供建立 Instance 使用。
 5. `MenuBarContentView` 僅接收 `AccountManager` 與 `InstanceManager` 提供的資料；`MenuBarLabel` 只接收 `MenuBarQuotaItem` 陣列。
