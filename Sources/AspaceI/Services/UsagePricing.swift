@@ -1,7 +1,7 @@
 import Foundation
 
-/// 依 API 牌價估算用量的美元。價格表打包在 App 內（`Resources/Pricing/model-prices.json`），
-/// 由 `dev-only/usage-stats/update-pricing.py` 從 LiteLLM 的公開價格表產生，與 ccusage 同源。
+/// 依 API 牌價估算用量的美元。價格來自 LiteLLM 的公開價格表，與 ccusage 同源：App 內建一份
+/// （`dev-only/usage-stats/update-pricing.py` 產生），執行中由 `UsagePricingService` 自動更新。
 /// 訂閱方案實際付的是月費，這裡算的是「同樣用量照 API 計價要多少」。
 struct UsagePricing: Sendable {
     struct Price: Codable, Equatable, Sendable {
@@ -16,6 +16,7 @@ struct UsagePricing: Sendable {
         var outputAbove: Double?
         var cacheReadAbove: Double?
         var cacheWriteAbove: Double?
+        var cacheWrite1hAbove: Double?
     }
 
     struct Table: Codable, Equatable, Sendable {
@@ -53,7 +54,7 @@ struct UsagePricing: Sendable {
         let output = above ? price.outputAbove ?? price.output : price.output
         let cacheRead = (above ? price.cacheReadAbove : nil) ?? price.cacheRead ?? input * 0.1
         let cacheWrite = (above ? price.cacheWriteAbove : nil) ?? price.cacheWrite ?? input * 1.25
-        let cacheWrite1h = price.cacheWrite1h ?? input * 2
+        let cacheWrite1h = (above ? price.cacheWrite1hAbove : nil) ?? price.cacheWrite1h ?? input * 2
         let write5m = tokens.cacheWrite - tokens.cacheWrite1h
         return Double(tokens.input) * input
             + Double(tokens.output) * output

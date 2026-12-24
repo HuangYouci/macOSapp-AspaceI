@@ -196,6 +196,17 @@ struct UsagePricingTests {
         #expect(abs(large - (0.4 + 0.015 + 0.08)) < 1e-9)
     }
 
+    @Test("超過門檻時 1 小時快取寫入也用較高的價格")
+    func longContextHourlyCache() throws {
+        let haiku = UsagePricing(table: .init(source: "test", fetchedAt: "2026-12-25", models: [
+            "claude-haiku-5-5": .init(input: 1e-7, output: 5e-7, cacheRead: 1e-8, cacheWrite: 1.25e-7, cacheWrite1h: 2e-7, threshold: 100_000, inputAbove: 5e-7, outputAbove: 2.5e-6, cacheReadAbove: 5e-8, cacheWriteAbove: 6.25e-7, cacheWrite1hAbove: 1e-6)
+        ]))
+        let small = try #require(haiku.cost(model: "claude-haiku-5-5", tokens: TokenCounts(cacheWrite: 100_000, cacheWrite1h: 100_000)))
+        #expect(abs(small - 0.02) < 1e-9)
+        let large = try #require(haiku.cost(model: "claude-haiku-5-5", tokens: TokenCounts(cacheRead: 100_000, cacheWrite: 100_000, cacheWrite1h: 100_000)))
+        #expect(abs(large - (0.005 + 0.1)) < 1e-9)
+    }
+
     @Test("沒有快取單價時依輸入推算；日期尾碼可省略；查不到的模型不估")
     func fallbacks() throws {
         let cost = try #require(pricing.cost(model: "claude-haiku-4-5-20251001", tokens: TokenCounts(cacheRead: 1_000_000, cacheWrite: 1_000_000)))
@@ -206,7 +217,8 @@ struct UsagePricingTests {
     @Test("內建價格表讀得到")
     func bundledTable() {
         #expect(UsagePricing.bundled.table.models.count > 10)
-        #expect(UsagePricing.bundled.price(for: "claude-opus-5-5") != nil)
+        #expect(UsagePricing.bundled.price(for: "claude-opus-5-6") != nil)
+        #expect(UsagePricing.bundled.price(for: "claude-sonnet-5-6") != nil)
     }
 
     @Test("Claude 讀出 1 小時快取寫入")
