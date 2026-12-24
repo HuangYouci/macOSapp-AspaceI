@@ -6,7 +6,7 @@ AspaceI 是 macOS 選單列工具，集中管理 Claude、Codex、Antigravity �
 - 不建立主視窗、不顯示 Dock 圖示
 - 憑證只存在這台 Mac 的 Keychain，沒有 AspaceI 自己的伺服器
 
-目前版本：26.12.13　作者：Huang Youci
+目前版本：26.12.25　作者：Huang Youci
 
 ## 功能
 
@@ -52,6 +52,7 @@ GitHub Copilot 已於 26.10.12 之後移除；舊版加入的 GitHub 帳號會�
 - 只讀本機檔案，不上傳。
 - 用量另存一份在 AspaceI 自己的歷史裡，對話紀錄刪掉之後統計仍在。
 - 費用是照 API 牌價估算（價格表取自 LiteLLM，與 ccusage 同源），不是訂閱實際付的金額。
+- 價格表每 6 小時自動檢查更新，新模型上市或調價不必更新 App；目前用的日期在「設定 > 關於 > 價格表」。
 - 設定頁可匯出成 CSV。
 - 細節見 `dev-only/usage-stats/overview.md`。
 
@@ -148,6 +149,7 @@ open /Applications/AspaceI.app
 | Token、refresh token | Keychain：`com.huangyouci.AspaceI` / `credentials-vault` |
 | 帳號清單、額度快取 | `~/Library/Application Support/AspaceI/` |
 | 用量歷史 | `~/Library/Application Support/AspaceI/usage-history.plist` |
+| 自動更新的價格表 | `~/Library/Application Support/AspaceI/model-prices.json` |
 | 實例設定與資料夾 | `~/Library/Application Support/AspaceI/` |
 | 實例用的 App 複本 | `~/Library/Application Support/AspaceI/Apps.noindex/` |
 | 螢幕互換組合與快捷鍵 | `UserDefaults`：`displaySwapRules`、`displaySwapAnimates` |
@@ -157,7 +159,7 @@ open /Applications/AspaceI.app
 
 ## 安全與限制
 
-- 網路連線只會連往各服務供應商（OpenAI、Anthropic、Google）。
+- 網路連線只會連往各服務供應商（OpenAI、Anthropic、Google），以及 GitHub 上的 LiteLLM 公開價格表（只下載，不送出用量或帳號資料）。
 - 程式碼中的 OAuth client ID／secret 是各官方桌面與命令列工具公開內建的值，不是個人憑證；Google 對「已安裝應用程式」類型的 secret 不視為機密。
 - 額度與登入使用的是官方工具內部介面，並非公開 API，供應商改版時可能失效，也可能不符合其服務條款，請自行評估。
 - 本專案與 OpenAI、Anthropic、Google 無任何關係。

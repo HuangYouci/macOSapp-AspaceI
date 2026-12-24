@@ -2,6 +2,7 @@ import SwiftUI
 
 extension SettingsView {
     struct AboutPage: View {
+        @Environment(UsageManager.self) private var usageManager
         let onBack: () -> Void
 
         var body: some View {
@@ -22,9 +23,9 @@ extension SettingsView {
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
-                    if let source = URL(string: UsagePricing.bundled.table.source) {
+                    if let source = URL(string: usageManager.pricing.table.source) {
                         SettingsForm.divider
-                        SettingsForm.linkRow("價格表", value: "LiteLLM · \(UsagePricing.bundled.table.fetchedAt)", url: source)
+                        SettingsForm.linkRow("價格表", value: "LiteLLM · \(usageManager.pricing.table.fetchedAt)", url: source)
                     }
                     if let privacyURL = URL(string: "https://huangyouci.com/privacy") {
                         SettingsForm.divider

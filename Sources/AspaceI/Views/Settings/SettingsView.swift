@@ -64,7 +64,7 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 rowDivider
-                SettingsForm.navigationRow("顯示的帳號", value: "\(settingsManager.menuBarAccountIDs.count)") { onOpen(.menuBarAccounts) }
+                SettingsForm.navigationRow("顯示的帳號", value: "\(accountManager.accounts.count { settingsManager.isShownInMenuBar($0.id) })") { onOpen(.menuBarAccounts) }
             }
 
             section("資料") {
@@ -247,7 +247,7 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
-    static let version = "26.12.13"
+    static let version = "26.12.25"
 
     /// 設定的子頁，由 popup 外層負責切換，進出子頁時捲動位置從頂端開始。
     enum Page: Hashable {

@@ -97,7 +97,7 @@ final class CredentialProjectionService: Sendable {
 
     private func write(_ data: Data?, to url: URL) throws {
         guard let data, !data.isEmpty else { throw CredentialProjectionError.credentialMissing }
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        try data.write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

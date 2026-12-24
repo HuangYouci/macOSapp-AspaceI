@@ -1,12 +1,12 @@
 # 本機用量統計
 
-最後更新日期：2026-12-13
+最後更新日期：2026-12-25
 
-對應功能／commit：價格表 2026-12-13 重抓（26.12.13）；用量費用（API 牌價估算）與 CSV 匯出；popup「用量」分頁（今日每小時、7 日／30 日／全部每日、模型）；用量歷史由 AspaceI 自己保存；不分帳號
+對應功能／commit：價格表自動更新、Haiku 長上下文的 1 小時快取價（26.12.25）；用量費用（API 牌價估算）與 CSV 匯出；popup「用量」分頁（今日每小時、7 日／30 日／全部每日、模型）；用量歷史由 AspaceI 自己保存；不分帳號
 
 ## 資料來源
 
-只讀這台 Mac 上的記錄檔，不連網。解析規則比對自 ccusage（`ccusage/ccusage` 的 `rust/adapters/claude`、`rust/adapters/codex`）。
+用量只讀這台 Mac 上的記錄檔，不連網；會連網的只有價格表（見「費用」）。解析規則比對自 ccusage（`ccusage/ccusage` 的 `rust/adapters/claude`、`rust/adapters/codex`）。
 
 | 平台 | 位置 | 用量所在 |
 | :--- | :--- | :--- |
@@ -26,10 +26,17 @@ Copilot 與 Antigravity 未支援：這台 Mac 的 Copilot 沒有開 OTel 匯出
 
 畫面上的費用是「同樣用量照 API 牌價要多少錢」，不是訂閱實際付的金額。
 
-- **價格來源**：LiteLLM 的公開價格表 `model_prices_and_context_window.json`，與 ccusage 同源。由 `dev-only/usage-stats/update-pricing.py` 抓下來、只留 `claude-*` 與 `gpt-*`，產生 `Sources/AspaceI/Resources/Pricing/model-prices.json` 打包進 App；設定頁顯示來源與抓取日期。App 不在執行時連網抓價格。新模型上市或調價時重跑腳本再建置。2026-12-13 重抓為 146 個模型（新增 claude-fable-5-2、gpt-6.2／6.3 系列等 18 個），這台 Mac 近兩週用到的 claude-opus-5-5、claude-sonnet-5-5、claude-haiku-5-5、claude-fable-5-2、gpt-6.3-astra 都查得到；Claude 四款與 Anthropic 官方價目核對一致。只有 `chatgpt/` 前綴的模型（例如 `gpt-5.3-codex-spark`）若沒有單價就不估，畫面顯示「–」。
+- **價格來源**：LiteLLM 的公開價格表 `model_prices_and_context_window.json`，與 ccusage 同源，只留 `claude-*` 與 `gpt-*`。只有 `chatgpt/` 前綴的模型（例如 `gpt-5.3-codex-spark`）若沒有單價就不估，畫面顯示「–」。
+- **自動更新**（2026-12-25）：`UsagePricingService` 每 6 小時向 GitHub 抓一次，存在 `~/Library/Application Support/AspaceI/model-prices.json`；帶 ETag 問，沒變就不重新下載（有變時壓縮後約 350 KB）。單價有變才重算費用。
+  - 原因：原本只打包在 App 裡，要人記得重跑腳本再發版。2026-12-22 換用 claude-opus-5-6、claude-sonnet-5-6 後查不到價格，三天少算約 8,450 美元，畫面上只有模型那列顯示「–」，總額看不出來。
+  - 失敗（斷線、非 200／304、少於 50 個模型、格式不對）時沿用手上的表，30 分鐘後再試，原因記在系統紀錄（category `Pricing`）。單價超過每百萬 token 一千美元或為負的列不收，避免來源填錯單位。
+  - LiteLLM 下架的舊模型保留舊價，過去的用量才算得出來。
+  - 直接抓 LiteLLM，不經自己的伺服器或排程：少一個會壞的環節，也不需要發版。
+- **內建價格表**：`Sources/AspaceI/Resources/Pricing/model-prices.json`，第一次開啟與離線時的底稿，由 `dev-only/usage-stats/update-pricing.py` 產生，發版前重跑一次。內建與下載的兩份取日期較新的為準。轉換規則寫在兩處（腳本與 `LiteLLMPriceParser`），改一邊要一起改。
+- **核對**：2026-12-25 內建 153 個模型，Claude 六款（Opus 5.6／5.5、Sonnet 5.6／5.5、Haiku 5.5、Fable 5.2）與 Anthropic 官方價目一致。
 - **權威性**：LiteLLM 是社群維護的表，數字抄自各家官方價目頁；真正的權威只有 Anthropic／OpenAI 的價目頁與帳單。這裡能保證的是算法與 ccusage 一致。
 - **公式**（同 ccusage）：輸入×輸入價 + 輸出×輸出價 + 快取讀取×讀取價 + 5 分鐘快取寫入×寫入價 + 1 小時快取寫入×1 小時寫入價。快取沒有單價時，寫入以輸入×1.25、讀取以輸入×0.1、1 小時寫入以輸入×2 計。模型名稱帶日期尾碼（`-20251001`）查不到時去掉尾碼再查。
-- **長上下文**：價格表有 `*_above_<N>k_tokens` 的模型（目前是 GPT 系列的 272k），單次請求的輸入＋快取讀寫超過門檻時，整次改用較高的價格。Codex 的 priority／flex 服務層級沒有記錄，一律以標準價計。
+- **長上下文**：價格表有 `*_above_<N>k_tokens` 的模型（GPT 系列 272k、Haiku 5.5 為 100k），單次請求的輸入＋快取讀寫超過門檻時，整次改用較高的價格，1 小時快取寫入也有自己的較高價。Codex 的 priority／flex 服務層級沒有記錄，一律以標準價計。
 - **1 小時快取**：Claude Code 目前的快取寫入全是 1 小時的（2026-10-12 抽查最近 40 個對話：4.24 億 token 全在 `ephemeral_1h_input_tokens`），1 小時的寫入價比 5 分鐘的高 60%，所以要分開記。為此解析版本升到 2（`UsageFileRecord.currentRevision`），記錄檔還在的會整個重讀。
 - **驗證**：2026-10-12 以 ccusage 20.0.26 離線模式對帳 10/6～10/12。claude-opus-5-5 與 gpt-6-luna 的每日費用逐一相同；ccusage 這版內建的價格表沒有 claude-sonnet-5-5，把它算成 $0，所以有 sonnet 的日子 ccusage 較低。
 

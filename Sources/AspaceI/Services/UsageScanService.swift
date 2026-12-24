@@ -31,7 +31,7 @@ actor UsageScanService {
         var modified: Double
     }
 
-    func scan(_ context: UsageScanContext) async throws -> [UsageRecord] {
+    func scan(_ context: UsageScanContext, pricing: UsagePricing = .bundled) async throws -> [UsageRecord] {
         let isFirstLoad = history == nil
         var history = try self.history ?? Self.loadHistory(in: context.storeDirectory, logger: logger)
         let files = Self.discover(context)
@@ -72,7 +72,7 @@ actor UsageScanService {
             try Self.save(history, in: context.storeDirectory)
         }
         self.history = history
-        return Self.aggregate(files: history.files, timeZone: context.timeZone)
+        return Self.aggregate(files: history.files, timeZone: context.timeZone, pricing: pricing)
     }
 
     // MARK: - 找檔案
