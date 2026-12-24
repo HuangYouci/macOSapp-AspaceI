@@ -11,11 +11,14 @@ final class UsageManager {
     private(set) var isScanning = false
     private(set) var hasScanned = false
     private(set) var scannedAt: Date?
+    /// 目前用來估費用的價格表，關於頁顯示它的日期。
+    private(set) var pricing = UsagePricing.bundled
     var errorMessage: String?
 
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var scanQueued = false
     private let service = UsageScanService.shared
+    private let pricingService = UsagePricingService.shared
 
     /// 使用者會定期刪對話紀錄，要趁檔案還在時讀進用量歷史，所以 popup 沒打開也要定時掃。
     func startAutomaticRefresh(instances: InstanceManager) {
@@ -23,9 +26,17 @@ final class UsageManager {
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh(instances: instances)
+                await self?.refreshPricing(instances: instances)
                 try? await Task.sleep(for: Self.refreshInterval)
             }
         }
+    }
+
+    /// 放在掃描之後：網路慢或斷線時，用量照樣先用手上的價格表顯示。
+    private func refreshPricing(instances: InstanceManager) async {
+        let changed = await pricingService.refreshIfNeeded()
+        pricing = await pricingService.current()
+        if changed { await refresh(instances: instances) }
     }
 
     func refresh(instances: InstanceManager) async {
@@ -38,7 +49,9 @@ final class UsageManager {
         repeat {
             scanQueued = false
             do {
-                records = try await service.scan(Self.context(instances: instances))
+                let pricing = await pricingService.current()
+                records = try await service.scan(Self.context(instances: instances), pricing: pricing)
+                self.pricing = pricing
                 scannedAt = Date()
                 errorMessage = nil
             } catch is CancellationError {
