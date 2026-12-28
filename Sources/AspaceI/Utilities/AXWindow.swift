@@ -51,10 +51,30 @@ enum AXWindow {
         return value
     }
 
+    /// 視窗伺服器與 ScreenCaptureKit 用的編號。Accessibility 沒有公開的對應方式，
+    /// 只靠外框比對的話，同一個 App 疊在一起、大小位置都一樣的兩個視窗會認成同一個，其中一個就不見了。
+    /// 執行期用 `dlsym` 取函式，取不到或失敗時回 nil，呼叫端退回比對外框。
+    static func windowID(of window: AXUIElement) -> CGWindowID? {
+        var id: CGWindowID = 0
+        guard let getWindow, getWindow(window, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+
+    private typealias GetWindow = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    private static let getWindow: GetWindow? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        .map { unsafeBitCast($0, to: GetWindow.self) }
+
     /// 拉到最前面。只拉視窗不夠，App 本身也要叫到前景，鍵盤輸入才會進去。
     static func raise(_ window: AXUIElement) {
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+    }
+
+    /// 把 App 叫到前景。`NSRunningApplication.activate()` 在自己不是前景 App 時只是請求，系統可以不理；這條不會。
+    static func bringToFront(pid: pid_t, timeout: Float) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 
     /// 最小化的視窗要先還原，拉到最前面才看得到。

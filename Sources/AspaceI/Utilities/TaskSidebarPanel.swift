@@ -5,11 +5,20 @@ import SwiftUI
 @MainActor
 final class TaskSidebarPanel {
     private static let cornerRadius: CGFloat = 12
+    /// 面板右邊多出來的一條，剛好是側欄與工作區之間的縫，拿來當拖曳把手。
+    private static let handleWidth = TaskModeLayout.margin
+
+    /// 拖曳把手的動作，寬度是側欄該變成多寬。
+    struct Resize {
+        let onDrag: (CGFloat) -> Void
+        let onEnd: () -> Void
+        let onReset: () -> Void
+    }
 
     private var panel: NSPanel?
 
-    /// `frame` 用左上角原點的全域座標，這裡換成 AppKit 的座標。
-    func show(frame: CGRect, content: some View) {
+    /// `frame` 是側欄本身的範圍（不含把手），用左上角原點的全域座標，這裡換成 AppKit 的座標。
+    func show(frame: CGRect, content: some View, resize: Resize) {
         hide()
         guard let cocoaFrame = Self.cocoaFrame(frame) else { return }
         let panel = NSPanel(contentRect: cocoaFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -26,7 +35,9 @@ final class TaskSidebarPanel {
         // AspaceI 被 ⌘H 或「隱藏其他」時側欄不跟著藏。
         panel.canHide = false
 
-        let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: cocoaFrame.size))
+        let container = NSView(frame: CGRect(origin: .zero, size: cocoaFrame.size))
+        let sidebarSize = CGSize(width: cocoaFrame.width - Self.handleWidth, height: cocoaFrame.height)
+        let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: sidebarSize))
         background.material = .sidebar
         background.blendingMode = .behindWindow
         background.state = .active
@@ -40,17 +51,34 @@ final class TaskSidebarPanel {
         hosting.frame = background.bounds
         hosting.autoresizingMask = [.width, .height]
         background.addSubview(hosting)
+        container.addSubview(background)
 
-        panel.contentView = background
+        let handle = SidebarResizeHandle(
+            frame: CGRect(x: sidebarSize.width, y: 0, width: Self.handleWidth, height: sidebarSize.height),
+            resize: resize
+        )
+        handle.autoresizingMask = [.minXMargin, .height]
+        container.addSubview(handle)
+
+        panel.contentView = container
         panel.setFrame(cocoaFrame, display: true)
         panel.orderFrontRegardless()
         self.panel = panel
     }
 
-    /// 螢幕互換時跟著搬過去。只改位置大小，側欄內容與捲動位置不重建。
+    /// 調寬度、螢幕互換時用。只改位置大小，側欄內容與捲動位置不重建。
     func move(to frame: CGRect) {
         guard let panel, let cocoaFrame = Self.cocoaFrame(frame) else { return }
         panel.setFrame(cocoaFrame, display: true)
+    }
+
+    /// 螢幕暫時不見時先藏起來，不拆掉。
+    func setHidden(_ isHidden: Bool) {
+        if isHidden {
+            panel?.orderOut(nil)
+        } else {
+            panel?.orderFrontRegardless()
+        }
     }
 
     /// 視窗清單與 ScreenCaptureKit 用的編號，互換動畫要拿它來截側欄。
@@ -66,6 +94,6 @@ final class TaskSidebarPanel {
 
     private static func cocoaFrame(_ frame: CGRect) -> CGRect? {
         guard let primaryHeight = NSScreen.screens.first?.frame.height else { return nil }
-        return CGRect(x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width, height: frame.height)
+        return CGRect(x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width + handleWidth, height: frame.height)
     }
 }

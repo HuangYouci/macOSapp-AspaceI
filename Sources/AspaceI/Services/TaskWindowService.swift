@@ -9,6 +9,8 @@ struct TaskWindow: Identifiable, Hashable, Sendable {
     var frame: CGRect
     /// 視窗還開著，但被隱藏、最小化或在別的桌面空間，目前看不到。側欄照樣列，點了再叫回來。
     var isParked = false
+    /// 全螢幕的視窗照樣列在側欄，但不調它的大小。
+    var isFullScreen = false
 }
 
 /// 一輪掃描的結果。Accessibility 物件建立後不再修改，跨執行緒傳遞是安全的。
@@ -19,6 +21,8 @@ struct TaskWindowScan: @unchecked Sendable {
     /// 視窗伺服器列出的、屬於這些程序的一般視窗（疊放順序與外框）。App 忙的時候 Accessibility 會逾時，
     /// 這份清單不經過 App，仍然是準的。
     var listed: [CGWindowID: (order: Int, frame: CGRect)] = [:]
+    /// 看得到夠大的視窗、但 App 沒回應而讀不到內容的程序。
+    var unreadPIDs: Set<pid_t> = []
 
     /// 上一輪有、這一輪 Accessibility 沒讀到，但視窗伺服器還列著的視窗沿用上一輪的（外框用視窗伺服器的）。
     /// App 在忙（例如正在大量輸出）時 Accessibility 會逾時；直接當成視窗不見了，它會從側欄掉出去、
@@ -44,6 +48,12 @@ struct TaskWindowScan: @unchecked Sendable {
             merged.windows.append(kept)
             merged.elements[window.id] = element
         }
+        // 標題也是向 App 要的，忙的時候會讀成空的，沿用上一輪的。
+        let titles = Dictionary(previous.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        for index in merged.windows.indices where merged.windows[index].title.isEmpty {
+            merged.windows[index].title = titles[merged.windows[index].id] ?? ""
+        }
+        merged.unreadPIDs.subtract(merged.windows.map(\.pid))
         merged.windows.sort { (orders[$0.id] ?? Int.max) < (orders[$1.id] ?? Int.max) }
         return merged
     }
@@ -54,62 +64,84 @@ final class TaskWindowService: Sendable {
     static let shared = TaskWindowService()
 
     private static let messagingTimeout: Float = 0.3
+    /// 手上還沒有它任何視窗的 App 多等一會兒：讀不到就沒有東西可以沿用，那格會空著。
+    private static let firstReadTimeout: Float = 1
     /// 搬動與拉到最前面是使用者要的動作，在背景做，可以多等忙碌的 App 一會兒。
     private static let actionTimeout: Float = 1.5
-    private static let matchTolerance: CGFloat = 2
     /// 比這小的多半是浮動面板或彈出視窗，不接手。
     private static let minimumSize = CGSize(width: 300, height: 200)
 
-    /// 只看目前桌面空間看得到、沒最小化、不是全螢幕的一般視窗；各 App 同時讀。
-    func scan(pids: Set<pid_t>) -> TaskWindowScan {
+    /// 這些程序的一般視窗，各 App 同時讀。隱藏、最小化的也列（標成看不到），開始前就收起來的才不會漏掉；
+    /// 在別的桌面空間的 Accessibility 不給，要切過去之後才讀得到。`known` 是手上已經有視窗的程序。
+    func scan(pids: Set<pid_t>, known: Set<pid_t> = []) -> TaskWindowScan {
         guard !pids.isEmpty,
               let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return TaskWindowScan()
         }
-        var listed: [pid_t: [(number: CGWindowID, order: Int, frame: CGRect)]] = [:]
+        var scan = TaskWindowScan()
+        var listed: [pid_t: [(number: CGWindowID, frame: CGRect)]] = [:]
         for (order, entry) in info.enumerated() {
             guard (entry[kCGWindowLayer as String] as? Int) == 0,
                   let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
                   let number = entry[kCGWindowNumber as String] as? CGWindowID,
                   let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
-            listed[pid, default: []].append((number, order, bounds))
-        }
-
-        var scan = TaskWindowScan()
-        for entries in listed.values {
-            for entry in entries {
-                scan.listed[entry.number] = (entry.order, entry.frame)
+            listed[pid, default: []].append((number, bounds))
+            if bounds.width >= Self.minimumSize.width, bounds.height >= Self.minimumSize.height {
+                scan.unreadPIDs.insert(pid)
             }
+            scan.listed[number] = (order, bounds)
         }
 
-        let apps = Array(listed)
-        let found = LockedCollector<(order: Int, window: TaskWindow, element: AXUIElement)>()
+        let apps = Array(pids)
+        let onScreen = listed
+        let found = LockedCollector<(window: TaskWindow, element: AXUIElement)>()
         DispatchQueue.concurrentPerform(iterations: apps.count) { index in
-            let (pid, entries) = apps[index]
+            let pid = apps[index]
+            let timeout = known.contains(pid) ? Self.messagingTimeout : Self.firstReadTimeout
             let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
+            AXUIElementSetMessagingTimeout(app, timeout)
             guard let elements = AXWindow.attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return }
-            var local: [(order: Int, window: TaskWindow, element: AXUIElement)] = []
+            var local: [(window: TaskWindow, element: AXUIElement)] = []
             for element in elements {
                 // 不依賴視窗物件沿用 App 的逾時，各自設；沒設時是系統預設的好幾秒，一個忙碌的 App 就拖住整輪掃描。
-                AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
+                AXUIElementSetMessagingTimeout(element, timeout)
                 guard (AXWindow.attribute(element, kAXSubroleAttribute) as? String) == kAXStandardWindowSubrole,
-                      (AXWindow.attribute(element, kAXMinimizedAttribute) as? Bool) != true,
-                      (AXWindow.attribute(element, "AXFullScreen") as? Bool) != true,
                       let frame = AXWindow.frame(of: element),
-                      frame.width >= Self.minimumSize.width, frame.height >= Self.minimumSize.height,
-                      let entry = entries.first(where: { Self.matches($0.frame, frame) }) else { continue }
-                local.append((entry.order, TaskWindow(id: entry.number, pid: pid, title: AXWindow.title(of: element), frame: frame), element))
+                      frame.width >= Self.minimumSize.width, frame.height >= Self.minimumSize.height else { continue }
+                let entries = onScreen[pid] ?? []
+                guard let number = AXWindow.windowID(of: element) ?? entries.first(where: { entry in
+                    Self.matches(entry.frame, frame) && !local.contains { $0.window.id == entry.number }
+                })?.number else { continue }
+                local.append((
+                    TaskWindow(
+                        id: number,
+                        pid: pid,
+                        title: AXWindow.title(of: element),
+                        frame: frame,
+                        isParked: !entries.contains { $0.number == number },
+                        isFullScreen: (AXWindow.attribute(element, "AXFullScreen") as? Bool) == true
+                    ),
+                    element
+                ))
             }
             found.append(contentsOf: local)
         }
 
-        for item in found.items.sorted(by: { $0.order < $1.order }) where scan.elements[item.window.id] == nil {
+        let listedOrders = scan.listed
+        for item in found.items.sorted(by: {
+            (listedOrders[$0.window.id]?.order ?? .max, $0.window.id) < (listedOrders[$1.window.id]?.order ?? .max, $1.window.id)
+        }) where scan.elements[item.window.id] == nil {
             scan.windows.append(item.window)
             scan.elements[item.window.id] = item.element
         }
+        scan.unreadPIDs.subtract(scan.windows.map(\.pid))
         return scan
+    }
+
+    /// 已經結束的程序不用再問，也不必等 `ps` 重新判定。
+    static func isAlive(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
     }
 
     /// 各視窗同時搬，回傳搬不動的視窗。
@@ -126,10 +158,29 @@ final class TaskWindowService: Sendable {
         return Set(failed.items)
     }
 
-    func raise(_ element: AXUIElement) {
+    /// 叫回來、放進工作區、拉到最前面。`target` 是 nil 時不動位置大小。
+    func raise(_ element: AXUIElement, pid: pid_t, to target: CGRect?) {
         AXUIElementSetMessagingTimeout(element, Self.actionTimeout)
         AXWindow.unminimize(element)
+        if let target, let current = AXWindow.frame(of: element), !Self.matches(current, target) {
+            _ = AXWindow.move(element, from: current, to: target)
+        }
         AXWindow.raise(element)
+        AXWindow.bringToFront(pid: pid, timeout: Self.actionTimeout)
+    }
+
+    /// 沒有視窗的 App 要叫它自己把視窗打開，等同使用者點它的 Dock 圖示。
+    /// 不能用 `NSWorkspace.openApplication`：實例複本的 bundle id 都一樣，系統會送給第一個找到的（2026-12-28 實測），不一定是要的那個。
+    func reopen(bundlePath: String) -> Bool {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
+        let app = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, Self.actionTimeout)
+        let lists = AXWindow.attribute(app, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        for item in lists.flatMap({ AXWindow.attribute($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }) {
+            guard (AXWindow.attribute(item, kAXURLAttribute) as? URL)?.path == bundlePath else { continue }
+            return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+        }
+        return false
     }
 
     /// 上一輪有、這一輪看不到的視窗裡，程序還在而且視窗物件還有效的（只是被藏起來）。
@@ -148,8 +199,7 @@ final class TaskWindowService: Sendable {
     }
 
     private static func matches(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
-        abs(lhs.minX - rhs.minX) <= matchTolerance && abs(lhs.minY - rhs.minY) <= matchTolerance
-            && abs(lhs.width - rhs.width) <= matchTolerance && abs(lhs.height - rhs.height) <= matchTolerance
+        TaskModeLayout.isSame(lhs, rhs)
     }
 }
 

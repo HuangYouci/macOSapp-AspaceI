@@ -7,9 +7,18 @@ struct TaskSidebarHost: View {
     var body: some View {
         TaskSidebarView(
             items: manager.sidebarItems,
-            selectedID: manager.selectedID,
-            thumbnail: { manager.thumbnails[$0]?.image },
-            onSelect: { manager.select($0) },
+            selectedID: manager.selectedID.map { .window($0) },
+            width: manager.sidebarWidth,
+            thumbnail: { id in
+                guard case .window(let window) = id else { return nil }
+                return manager.thumbnails[window]?.image
+            },
+            onSelect: { id in
+                switch id {
+                case .window(let window): manager.select(window)
+                case .app(let pid): manager.reopen(pid: pid)
+                }
+            },
             onExit: { Task { await manager.deactivate() } }
         )
     }
