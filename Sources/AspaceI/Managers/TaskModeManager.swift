@@ -79,7 +79,6 @@ final class TaskModeManager {
     /// 使用者在任務管理裡看著的對話，最後一次看是什麼時候。
     @ObservationIgnored private var viewedConversations: [String: Date] = [:]
     @ObservationIgnored private var hotKeyCount = 0
-    @ObservationIgnored private var unavailableHotKeys: Set<UUID> = []
     /// 拖曳中最新的工作區大小；視窗跟不上時中間的略過，只追最新的。
     @ObservationIgnored private var liveTarget: CGRect?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
@@ -495,13 +494,16 @@ final class TaskModeManager {
         let count = min(count, Self.digitKeys.count)
         guard count != hotKeyCount else { return }
         hotKeyCount = count
-        unavailableHotKeys = GlobalHotKeys.shared.set(Self.hotKeyGroup, Self.digitKeys.prefix(count).enumerated().map { index, key in
+        let failed = GlobalHotKeys.shared.set(Self.hotKeyGroup, Self.digitKeys.prefix(count).enumerated().map { index, key in
             let shortcut = KeyShortcut(keyCode: key.keyCode, modifiers: KeyShortcut.control, keyLabel: "\(index + 1)")
             return (key.id, shortcut, { [weak self] in
                 guard let self, sidebarItems.indices.contains(index) else { return }
                 open(sidebarItems[index].id)
             })
         })
+        if !failed.isEmpty {
+            Self.logger.notice("\(failed.count) 個 ⌃ 數字快捷鍵已被其他 App 占用")
+        }
     }
 
     /// App 開關後程序編號要重新判定（`ps`，在背景跑），切換 App 時馬上更新選中的那格。
@@ -600,11 +602,8 @@ final class TaskModeManager {
             selectedID = selection
         }
         markViewed(selection)
-        var items = makeItems(pids: pids, unread: scan.unreadPIDs) + makeOtherItems()
+        let items = makeItems(pids: pids, unread: scan.unreadPIDs) + makeOtherItems()
         setHotKeys(count: items.count)
-        for index in items.indices.prefix(hotKeyCount) where !unavailableHotKeys.contains(Self.digitKeys[index].id) {
-            items[index].shortcutNumber = index + 1
-        }
         if sidebarItems != items {
             sidebarItems = items
         }

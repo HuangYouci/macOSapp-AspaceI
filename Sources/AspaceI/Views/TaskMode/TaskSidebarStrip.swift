@@ -85,7 +85,6 @@ struct TaskSidebarStrip: View {
 
     private static func help(_ item: TaskSidebarView.Item) -> String {
         let quota = item.quota.map { "\($0.title) \($0.remainingPercentage)%" }.joined(separator: "、")
-        let shortcut = item.shortcutNumber.map { "⌃\($0)" } ?? ""
-        return [item.name, item.isOther ? item.title : quota, shortcut].filter { !$0.isEmpty }.joined(separator: "　")
+        return [item.name, item.isOther ? item.title : quota].filter { !$0.isEmpty }.joined(separator: "　")
     }
 }

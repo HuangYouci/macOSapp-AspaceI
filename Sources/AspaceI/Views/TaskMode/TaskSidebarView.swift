@@ -34,8 +34,6 @@ struct TaskSidebarView: View {
         var conversations: [TaskConversation] = []
         /// 還有幾個對話沒列出來。
         var hiddenConversationCount = 0
-        /// ⌃ 加這個數字切過去；第十個起、或按鍵被別的 App 占用時是 nil。
-        var shortcutNumber: Int?
 
         var isOther: Bool {
             if case .other = kind { true } else { false }

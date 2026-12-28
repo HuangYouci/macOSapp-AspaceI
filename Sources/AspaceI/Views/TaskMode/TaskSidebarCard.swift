@@ -157,17 +157,6 @@ struct TaskSidebarCard: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
         }
-        .overlay(alignment: .topLeading) {
-            if let number = item.shortcutNumber {
-                Text("⌃\(number)")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .frame(height: 16)
-                    .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .padding(4)
-            }
-        }
     }
 }
 
