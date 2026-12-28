@@ -457,7 +457,13 @@ final class InstanceManager {
         defer { isRefreshingRunning = false }
         repeat {
             refreshRunningQueued = false
-            applyRunning(await processList())
+            let processes = await processList()
+            // `ps` 自己也在清單裡，空的代表沒跑成功（例如系統程序數用完），不是所有 App 都關了。
+            guard !processes.isEmpty else {
+                logger.error("InstanceManager.refreshRunning | 讀不到程序清單，沿用上一次的")
+                continue
+            }
+            applyRunning(processes)
         } while refreshRunningQueued
     }
 
