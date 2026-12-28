@@ -6,7 +6,7 @@ AspaceI 是 macOS 選單列工具，集中管理 Claude、Codex、Antigravity �
 - 不建立主視窗、不顯示 Dock 圖示
 - 憑證只存在這台 Mac 的 Keychain，沒有 AspaceI 自己的伺服器
 
-目前版本：26.12.25　作者：Huang Youci
+目前版本：26.12.28　作者：Huang Youci
 
 ## 功能
 
@@ -79,7 +79,7 @@ App 有更新、或某個實例已經比其他的新時，該組會出現「更�
 
 ### 任務管理
 
-設定 > 一般 > 任務管理。選一個螢幕，左邊側欄列出所有正在跑的 Claude、Codex、Antigravity 視窗（即時縮圖、名稱、額度），右邊放大選中的那個；點側欄就切換。在設定主頁選螢幕、按開始即可，沒有快捷鍵。
+設定 > 一般 > 任務管理。選一個螢幕，左邊側欄列出所有正在跑的 Claude、Codex、Antigravity（即時縮圖、名稱、額度），右邊放大選中的那個；點側欄就切換，視窗關掉收起來的也從這裡叫回來。拖曳中間的縫調整側欄寬度，右邊的視窗自動填滿剩下的空間；連點兩下還原。在設定主頁選螢幕、按開始即可，沒有快捷鍵。
 
 - 需要輔助使用權限；縮圖另需螢幕錄製權限，沒有時只顯示平台圖示。
 - 沒選中的視窗疊在工作區後面；結束時放回開啟前的位置。
@@ -153,7 +153,7 @@ open /Applications/AspaceI.app
 | 實例設定與資料夾 | `~/Library/Application Support/AspaceI/` |
 | 實例用的 App 複本 | `~/Library/Application Support/AspaceI/Apps.noindex/` |
 | 螢幕互換組合與快捷鍵 | `UserDefaults`：`displaySwapRules`、`displaySwapAnimates` |
-| 任務管理螢幕 | `UserDefaults`：`taskModeDisplay` |
+| 任務管理螢幕、側欄寬度 | `UserDefaults`：`taskModeDisplay`、`taskModeSidebarWidth` |
 
 完整移除：結束 App、刪除 `/Applications/AspaceI.app` 與上述資料夾，並在「鑰匙圈存取」刪除 `com.huangyouci.AspaceI` 項目。
 
