@@ -1,91 +1,55 @@
 import SwiftUI
 
 /// 側欄的一張卡片。底下整張是一個按鈕（切到這個視窗），每個對話各自是一個按鈕疊在上面。
-/// 每一行固定高度，跟 `TaskCardMetrics` 算的一致，縮圖才能剛好放滿又不會被擠出去。
 struct TaskSidebarCard: View {
+    static let rowHeight: CGFloat = 21
     private static let cornerRadius: CGFloat = 11
 
     let item: TaskSidebarView.Item
     let isSelected: Bool
-    let metrics: TaskCardMetrics
-    let height: CGFloat
-    let thumbnail: () -> CGImage?
     let onSelect: () -> Void
     let onOpen: (TaskConversation) -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-        ZStack(alignment: .top) {
-            Button(action: onSelect) {
-                shape.fill(Color.primary.opacity(isSelected ? 0.13 : 0.07))
-                    .contentShape(shape)
+        content
+            .padding(8)
+            .background {
+                Button(action: onSelect) {
+                    shape.fill(Color.primary.opacity(isSelected ? 0.13 : 0.07))
+                        .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .help(item.title)
+                .accessibilityLabel(accessibilityLabel)
             }
-            .buttonStyle(.plain)
-            .help(item.title)
-            .accessibilityLabel(accessibilityLabel)
-
-            content
-                .padding(TaskCardMetrics.cardPadding)
-        }
-        .frame(height: height)
-        .overlay {
-            shape.strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2.5)
-                .allowsHitTesting(false)
-        }
+            .overlay {
+                shape.strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2.5)
+                    .allowsHitTesting(false)
+            }
     }
 
     private var accessibilityLabel: String {
         item.isOther || item.title.isEmpty ? "\(item.name) \(item.title)" : item.name
     }
 
-    @ViewBuilder
     private var content: some View {
-        if item.isOther {
-            HStack(alignment: .top, spacing: TaskCardMetrics.columnSpacing) {
-                preview(width: metrics.otherPreviewWidth, height: metrics.otherPreviewHeight)
-                VStack(alignment: .leading, spacing: 0) {
-                    nameRow
-                    Text(item.title)
-                        .font(.scaled(.caption2))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(height: TaskCardMetrics.otherTitleHeight)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .allowsHitTesting(false)
-        } else {
-            switch metrics.arrangement {
-            case .stacked:
-                VStack(spacing: TaskCardMetrics.sectionGap) {
-                    nameRow.allowsHitTesting(false)
-                    preview(width: metrics.previewWidth, height: metrics.previewHeight).allowsHitTesting(false)
-                    quotaColumns
-                    conversations
-                }
-            case .inline:
-                VStack(spacing: TaskCardMetrics.sectionGap) {
-                    HStack(alignment: .top, spacing: TaskCardMetrics.columnSpacing) {
-                        preview(width: metrics.previewWidth, height: metrics.previewHeight)
-                        VStack(spacing: 0) {
-                            nameRow
-                            ForEach(item.quota, id: \.title) { TaskQuotaMeter(quota: $0) }
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 5) {
+            nameRow.allowsHitTesting(false)
+            if item.isOther, !item.title.isEmpty, item.title != item.name {
+                Text(item.title)
+                    .font(.scaled(.caption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                     .allowsHitTesting(false)
-                    conversations
-                }
-            case .beside:
-                HStack(alignment: .top, spacing: TaskCardMetrics.columnSpacing) {
-                    preview(width: metrics.previewWidth, height: metrics.previewHeight).allowsHitTesting(false)
-                    VStack(spacing: 0) {
-                        nameRow.allowsHitTesting(false)
-                        quotaColumns
-                            .padding(.bottom, item.quota.isEmpty ? 0 : TaskCardMetrics.sectionGap)
-                        conversations
-                    }
-                }
             }
+            if !item.quota.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(item.quota, id: \.title) { TaskQuotaMeter(quota: $0) }
+                }
+                .allowsHitTesting(false)
+            }
+            conversations
         }
     }
 
@@ -100,7 +64,7 @@ struct TaskSidebarCard: View {
             Spacer(minLength: 0)
             stateLabel
         }
-        .frame(height: TaskCardMetrics.nameHeight)
+        .frame(height: 20)
     }
 
     @ViewBuilder
@@ -112,16 +76,6 @@ struct TaskSidebarCard: View {
             Text("已隱藏").font(.scaled(.caption2)).foregroundStyle(.secondary).fixedSize()
         case .loading:
             Text("讀取中").font(.scaled(.caption2)).foregroundStyle(.secondary).fixedSize()
-        }
-    }
-
-    @ViewBuilder
-    private var quotaColumns: some View {
-        if !item.quota.isEmpty {
-            HStack(spacing: 10) {
-                ForEach(item.quota, id: \.title) { TaskQuotaMeter(quota: $0) }
-            }
-            .allowsHitTesting(false)
         }
     }
 
@@ -138,24 +92,10 @@ struct TaskSidebarCard: View {
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, TaskConversationRow.textInset)
-                        .frame(height: TaskCardMetrics.rowHeight)
+                        .frame(height: TaskSidebarCard.rowHeight)
                         .allowsHitTesting(false)
                 }
             }
-        }
-    }
-
-    private func preview(width: CGFloat, height: CGFloat) -> some View {
-        ZStack {
-            Color.black.opacity(0.1)
-            TaskSidebarView.Preview(kind: item.kind, image: thumbnail)
-                .opacity(item.state == .visible ? 1 : 0.45)
-        }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
         }
     }
 }
@@ -189,7 +129,7 @@ struct TaskConversationRow: View {
             }
             .font(.scaled(.caption))
             .padding(.horizontal, 4)
-            .frame(height: TaskCardMetrics.rowHeight)
+            .frame(height: TaskSidebarCard.rowHeight)
             .background {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(Color.primary.opacity(isHovering ? 0.14 : conversation.isOpen ? 0.08 : 0))
@@ -266,7 +206,6 @@ struct TaskQuotaMeter: View {
             .frame(height: 15)
             TaskQuotaLine(quota: quota)
         }
-        .frame(height: TaskCardMetrics.quotaHeight)
     }
 }
 

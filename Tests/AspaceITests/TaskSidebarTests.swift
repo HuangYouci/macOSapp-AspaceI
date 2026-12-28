@@ -1,50 +1,8 @@
-import CoreGraphics
 import Foundation
 import Testing
 @testable import AspaceI
 
 struct TaskSidebarTests {
-    private let aspect: CGFloat = 0.6
-    private func cards(_ count: Int, conversations: Int = 2) -> [TaskCardMetrics.Card] {
-        Array(repeating: TaskCardMetrics.Card(conversations: conversations, quotas: 2), count: count)
-    }
-
-    @Test("視窗少時縮圖佔滿寬度，多了移到左邊縮小，全部仍一次看得到")
-    func fitsWithoutScrolling() {
-        let few = TaskCardMetrics.fit(cards(3), sidebarWidth: 300, height: 1360, aspect: aspect)
-        #expect(few.arrangement == .stacked)
-        #expect(few.previewWidth == TaskCardMetrics.contentWidth(sidebarWidth: 300))
-
-        let many = cards(7) + [TaskCardMetrics.Card(isOther: true), TaskCardMetrics.Card(isOther: true)]
-        let metrics = TaskCardMetrics.fit(many, sidebarWidth: 300, height: 1360, aspect: aspect)
-        #expect(metrics.arrangement == .inline)
-        #expect(metrics.totalHeight(many) <= 1360)
-        #expect(metrics.previewWidth < few.previewWidth)
-        #expect(metrics.previewWidth >= 100)
-    }
-
-    @Test("側欄拉寬，縮圖只會變大或不變，不會突然變小")
-    func widerNeverShrinks() {
-        let content = cards(7)
-        var last: CGFloat = 0
-        for width in stride(from: TaskModeLayout.minSidebarWidth, through: TaskModeLayout.maxSidebarWidth, by: 4) {
-            let metrics = TaskCardMetrics.fit(content, sidebarWidth: width, height: 1360, aspect: aspect)
-            #expect(metrics.previewWidth >= last)
-            last = metrics.previewWidth
-        }
-    }
-
-    @Test("真的放不下才捲，這時縮圖維持看得清楚的大小、文字也放得下")
-    func scrollsWhenTooMany() {
-        let content = cards(20, conversations: 5)
-        for width in [TaskModeLayout.minSidebarWidth, 300] {
-            let metrics = TaskCardMetrics.fit(content, sidebarWidth: width, height: 700, aspect: aspect)
-            #expect(metrics.totalHeight(content) > 700)
-            #expect(metrics.previewWidth >= TaskCardMetrics.minPreviewWidth)
-            #expect(metrics.previewWidth + TaskCardMetrics.columnSpacing + TaskCardMetrics.inlineTextWidth <= TaskCardMetrics.contentWidth(sidebarWidth: width))
-        }
-    }
-
     @Test("額度剩 25% 以下變黃，10% 以下變紅")
     func quotaLevels() {
         func level(_ percentage: Int) -> TaskSidebarView.Quota.Level {

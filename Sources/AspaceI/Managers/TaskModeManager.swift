@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import os
 
-/// 任務管理：在選定的螢幕上，左邊側欄列出所有正在跑的 AI 工具（即時縮圖、額度、正在做的事）與這個螢幕的其他視窗，
+/// 任務管理：在選定的螢幕上，左邊側欄列出所有正在跑的 AI 工具（額度、正在做的事）與這個螢幕的其他視窗，
 /// 右邊工作區放選中的那個。其他視窗只負責切過去，不動它的位置大小。所有接手的視窗都調成工作區大小疊在一起，切換只是把那個拉到最前面；
 /// 拖中間的縫調側欄寬度，視窗跟著填滿剩下的空間。結束時把視窗放回開始前的位置。
 @MainActor
@@ -16,8 +16,6 @@ final class TaskModeManager {
     private static let legacyShortcutKey = "taskModeShortcut"
     /// 新開的視窗、切換、關掉的視窗最慢這麼久會反映到側欄。
     private static let refreshInterval: Duration = .milliseconds(1500)
-    /// 縮圖截多大一次跳一級：對話多一行少一行時縮圖會差幾點，跟著改的話所有串流都要重開。
-    private static let thumbnailStep: CGFloat = 60
     /// 讀對話狀態比掃視窗久，隔一輪讀一次。
     private static let conversationInterval = 2
     /// 這麼久沒碰滑鼠鍵盤就當成人不在，這段期間做完的不算看過。
@@ -40,25 +38,20 @@ final class TaskModeManager {
     private(set) var display: DisplayReference?
     private(set) var displays: [ConnectedDisplay] = []
     private(set) var isTrusted = false
-    private(set) var canCaptureScreen = false
     private(set) var windows: [TaskWindow] = []
     /// 同一個螢幕上其他 App 的視窗。
     private(set) var otherWindows: [TaskWindow] = []
     private(set) var sidebarItems: [TaskSidebarView.Item] = []
     private(set) var selectedID: CGWindowID?
-    /// 側欄目前的大小與工作區的高寬比，版面依它們決定縮圖多大。
-    private(set) var sidebarSize = CGSize(width: TaskModeLayout.defaultSidebarWidth, height: 0)
-    private(set) var workspaceAspect: CGFloat = 0.6
-    /// 每個視窗一個盒子，新畫面只寫進盒子：只有那張縮圖重畫，不會每秒好幾次把整個側欄重畫。
-    private(set) var thumbnails: [CGWindowID: Thumbnail] = [:]
+    /// 側欄收成一條了沒，版面依它切換。
+    private(set) var isCollapsed = false
     var errorMessage: String?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let displayService = DisplaySwapService.shared
     @ObservationIgnored private let windowService = TaskWindowService.shared
-    @ObservationIgnored private let snapshotService = WindowSnapshotService.shared
     @ObservationIgnored private let panel = TaskSidebarPanel()
-    @ObservationIgnored private var capturer: WindowThumbnailCapturer?
+    @ObservationIgnored private var sidebarWidth = TaskModeLayout.defaultSidebarWidth
     @ObservationIgnored private var instances: InstanceManager?
     @ObservationIgnored private var accounts: AccountManager?
     @ObservationIgnored private var activeDisplay: ConnectedDisplay?
@@ -94,14 +87,6 @@ final class TaskModeManager {
         expandedWidth = (defaults.object(forKey: Self.sidebarWidthKey) as? Double).map { max(CGFloat($0), TaskModeLayout.minSidebarWidth) }
         preferredWidth = defaults.bool(forKey: Self.sidebarCollapsedKey) ? TaskModeLayout.collapsedSidebarWidth : expandedWidth
         defaults.removeObject(forKey: Self.legacyShortcutKey)
-        capturer = WindowThumbnailCapturer { [weak self] id, image in
-            guard let self, isActive else { return }
-            if let box = thumbnails[id] {
-                box.image = image
-            } else {
-                thumbnails[id] = Thumbnail(image: image)
-            }
-        }
     }
 
     func start(instances: InstanceManager, accounts: AccountManager) {
@@ -125,15 +110,10 @@ final class TaskModeManager {
 
     func refreshPermissions() {
         isTrusted = displayService.isTrusted(prompt: false)
-        canCaptureScreen = snapshotService.hasPermission()
     }
 
     func requestTrust() {
         isTrusted = displayService.isTrusted(prompt: true)
-    }
-
-    func requestScreenCapture() {
-        canCaptureScreen = snapshotService.requestPermission()
     }
 
     /// 沒選過或選的螢幕沒接上時用主螢幕。
@@ -166,8 +146,6 @@ final class TaskModeManager {
             fail("沒有可用的螢幕")
             return
         }
-        // 縮圖要螢幕錄製權限，沒有也能用，只是側欄只有圖示。不在這裡要權限：
-        // 每次開啟都跳出系統設定會打斷使用者，而且開啟流程會卡到系統設定關掉。
         activeDisplay = target
         isActive = true
         errorMessage = nil
@@ -219,7 +197,6 @@ final class TaskModeManager {
         while isRefreshing {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        await capturer?.stopAll()
 
         let moves = windows.compactMap { window -> (element: AXUIElement, from: CGRect, to: CGRect, id: CGWindowID)? in
             guard let element = elements[window.id], let original = originalFrames[window.id] else { return nil }
@@ -233,7 +210,6 @@ final class TaskModeManager {
         otherWindows = []
         conversationRecords = [:]
         sidebarItems = []
-        thumbnails = [:]
         elements = [:]
         originalFrames = [:]
         selectedID = nil
@@ -368,10 +344,6 @@ final class TaskModeManager {
         Task { await refresh() }
     }
 
-    private var isCollapsed: Bool {
-        TaskModeLayout.isCollapsed(sidebarSize.width)
-    }
-
     private var expandedSidebarWidth: CGFloat {
         guard let activeDisplay else { return TaskModeLayout.defaultSidebarWidth }
         return TaskModeLayout.sidebarWidth(in: activeDisplay.visibleFrame, preferred: expandedWidth)
@@ -389,9 +361,11 @@ final class TaskModeManager {
     }
 
     private func measure(_ display: ConnectedDisplay) {
-        sidebarSize = sidebarFrame(in: display).size
-        let area = workspace(in: display)
-        workspaceAspect = area.height / max(area.width, 1)
+        sidebarWidth = sidebarFrame(in: display).width
+        let collapsed = TaskModeLayout.isCollapsed(sidebarWidth)
+        if isCollapsed != collapsed {
+            isCollapsed = collapsed
+        }
     }
 
     /// 只改版面，不存檔。
@@ -399,7 +373,7 @@ final class TaskModeManager {
         guard let display = activeDisplay else { return }
         let width = TaskModeLayout.sidebarWidth(in: display.visibleFrame, preferred: preferred)
         preferredWidth = preferred.map { _ in width }
-        guard width != sidebarSize.width else { return }
+        guard width != sidebarWidth else { return }
         measure(display)
         panel.move(to: sidebarFrame(in: display))
         fit.targetChanged()
@@ -584,9 +558,6 @@ final class TaskModeManager {
             otherWindows = others
         }
         let current = Set((managed + others).map(\.id))
-        if thumbnails.keys.contains(where: { !current.contains($0) }) {
-            thumbnails = thumbnails.filter { current.contains($0.key) }
-        }
         await fitWindows()
         guard isActive else { return }
 
@@ -606,17 +577,6 @@ final class TaskModeManager {
         setHotKeys(count: items.count)
         if sidebarItems != items {
             sidebarItems = items
-        }
-        if canCaptureScreen {
-            // 看不到的視窗截不到新畫面，停掉串流、留著最後一張縮圖。
-            // 收成一條時沒有縮圖，全部停掉。
-            let visible = isCollapsed ? [] : windows.filter { !$0.isParked } + otherWindows
-            let preview = isCollapsed ? 0 : TaskSidebarView.metrics(items: items, size: sidebarSize, aspect: workspaceAspect).previewWidth
-            let width = max((preview / Self.thumbnailStep).rounded(.up), 1) * Self.thumbnailStep
-            await capturer?.update(
-                windows: Dictionary(visible.map { ($0.id, $0.frame.size) }, uniquingKeysWith: { first, _ in first }),
-                pixelWidth: Int(width * display.scale)
-            )
         }
     }
 
@@ -843,18 +803,6 @@ final class TaskModeManager {
         } catch {
             logger.error("讀取任務管理設定失敗：\(error.localizedDescription, privacy: .public)")
             return nil
-        }
-    }
-}
-
-extension TaskModeManager {
-    @MainActor
-    @Observable
-    final class Thumbnail {
-        var image: CGImage
-
-        init(image: CGImage) {
-            self.image = image
         }
     }
 }

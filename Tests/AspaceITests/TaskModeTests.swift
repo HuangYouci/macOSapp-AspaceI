@@ -23,8 +23,8 @@ struct TaskModeTests {
     @Test("小螢幕的側欄依比例縮小，不會吃掉工作區")
     func narrowLayout() {
         let narrow = CGRect(x: 0, y: 0, width: 800, height: 600)
-        #expect(TaskModeLayout.sidebarWidth(in: laptop) == 290)
-        // 再小也留得下縮圖旁邊的名稱與額度。
+        #expect(TaskModeLayout.sidebarWidth(in: CGRect(x: 0, y: 0, width: 1200, height: 800)) == 240)
+        // 再小也留得下兩個並排的額度。
         #expect(TaskModeLayout.sidebarWidth(in: narrow) == TaskModeLayout.minSidebarWidth)
         #expect(TaskModeLayout.mainFrame(in: narrow).width == 800 - TaskModeLayout.minSidebarWidth - TaskModeLayout.margin * 3)
     }

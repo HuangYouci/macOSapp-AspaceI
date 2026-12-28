@@ -26,7 +26,7 @@ struct TaskWindowScan: @unchecked Sendable {
 
     /// 上一輪有、這一輪 Accessibility 沒讀到，但視窗伺服器還列著的視窗沿用上一輪的（外框用視窗伺服器的）。
     /// App 在忙（例如正在大量輸出）時 Accessibility 會逾時；直接當成視窗不見了，它會從側欄掉出去、
-    /// 縮圖串流被關掉，下一輪讀到時又被當成新視窗搬回工作區，還會把「結束時要還原的位置」記成工作區。
+    /// 下一輪讀到時又被當成新視窗搬回工作區，還會把「結束時要還原的位置」記成工作區。
     /// 視窗伺服器沒列、但還開著的（`parked`：隱藏、最小化、全螢幕、在別的桌面空間）也留著並標成看不到，排在最後；
     /// 不然使用者按一下 ⌘H 或切個桌面，那格就從側欄消失、找不回來。真的關掉的才拿掉。
     func carryingOver(_ previous: [TaskWindow], elements previousElements: [CGWindowID: AXUIElement], parked: Set<CGWindowID> = []) -> TaskWindowScan {

@@ -209,10 +209,6 @@ struct SettingsView: View {
             rowDivider
             permissionRow("輔助使用權限") { taskModeManager.requestTrust() }
         }
-        if !taskModeManager.canCaptureScreen {
-            rowDivider
-            permissionRow("螢幕錄製權限") { taskModeManager.requestScreenCapture() }
-        }
         if let errorMessage = taskModeManager.errorMessage {
             rowDivider
             row {

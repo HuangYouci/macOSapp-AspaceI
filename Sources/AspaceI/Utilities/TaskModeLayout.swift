@@ -3,11 +3,11 @@ import CoreGraphics
 /// 任務管理的版面：左邊側欄，右邊是放大的工作區，中間的縫是拖曳把手。座標同 Accessibility（左上角原點、y 向下）。
 /// `preferred` 是使用者拖出來的側欄寬度，沒拖過是 nil；比 `collapseThreshold` 窄就是收成一條。
 enum TaskModeLayout {
-    /// 大螢幕上七個 AI 視窗加兩個其他視窗時，縮圖約 180pt 寬，看得出內容；再窄縮圖就小到要瞇著看。
-    static let defaultSidebarWidth: CGFloat = 420
+    /// 對話標題大多放得下，又不佔工作區太多。
+    static let defaultSidebarWidth: CGFloat = 260
     /// 沒拖過時，側欄最多佔螢幕可用寬度的這個比例，小螢幕上工作區才不會被擠掉太多。
     static let defaultSidebarRatio: CGFloat = 0.2
-    /// 再窄，縮圖旁邊就放不下名稱與額度。
+    /// 再窄，兩個額度並排就放不下。
     static let minSidebarWidth: CGFloat = 224
     static let maxSidebarWidth: CGFloat = 640
     /// 收成一條時的寬度，只放圖示、簡稱、狀態與額度線。

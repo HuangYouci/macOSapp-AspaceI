@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 任務管理側欄：每個 AI 視窗一張卡片（縮圖、帳號、額度、正在做的事），同一個螢幕上的其他視窗接在下面。
-/// 點卡片切到那個視窗，點某個對話直接開到那個對話。縮圖照視窗的比例，在一次看得到全部的前提下盡量大。
+/// 任務管理側欄：每個 AI 視窗一張卡片（帳號、額度、正在做的事），同一個螢幕上的其他視窗接在同一排。
+/// 點卡片切到那個視窗，點某個對話直接開到那個對話。
 /// 拖到很窄時收成一條，只留圖示、簡稱、狀態與額度線。
 struct TaskSidebarView: View {
     struct Item: Identifiable, Equatable {
@@ -73,32 +73,16 @@ struct TaskSidebarView: View {
 
     static let headerHeight: CGFloat = 34
 
-    /// 縮圖要多大由卡片內容與側欄大小決定；管理器用同一份結果決定要截多大的畫面。
-    static func metrics(items: [Item], size: CGSize, aspect: CGFloat) -> TaskCardMetrics {
-        TaskCardMetrics.fit(items.map(card), sidebarWidth: size.width, height: size.height - headerHeight, aspect: aspect)
-    }
-
-    private static func card(_ item: Item) -> TaskCardMetrics.Card {
-        TaskCardMetrics.Card(
-            conversations: item.conversations.count + (item.hiddenConversationCount > 0 ? 1 : 0),
-            quotas: item.quota.count,
-            isOther: item.isOther
-        )
-    }
-
     let items: [Item]
     let selectedID: Item.ID?
-    /// 側欄的大小與工作區的高寬比。
-    let size: CGSize
-    let aspect: CGFloat
-    let thumbnail: (Item.ID) -> CGImage?
+    let isCollapsed: Bool
     let onSelect: (Item.ID) -> Void
     let onOpen: (Item.ID, TaskConversation) -> Void
     let onToggleCollapsed: () -> Void
     let onExit: () -> Void
 
     var body: some View {
-        if TaskModeLayout.isCollapsed(size.width) {
+        if isCollapsed {
             TaskSidebarStrip(items: items, selectedID: selectedID, onSelect: onSelect, onExpand: onToggleCollapsed)
         } else {
             VStack(spacing: 0) {
@@ -132,42 +116,21 @@ struct TaskSidebarView: View {
         .frame(height: Self.headerHeight)
     }
 
-    @ViewBuilder
     private var cards: some View {
-        let metrics = Self.metrics(items: items, size: size, aspect: aspect)
-        let stack = VStack(spacing: TaskCardMetrics.cardSpacing) {
-            ForEach(items.filter { !$0.isOther }) { card($0, metrics) }
-            let others = items.filter(\.isOther)
-            if !others.isEmpty {
-                Text("這個螢幕的其他視窗")
-                    .font(.scaled(.caption2, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .frame(height: TaskCardMetrics.sectionLabelHeight, alignment: .bottom)
-                ForEach(others) { card($0, metrics) }
+        ScrollView {
+            VStack(spacing: 7) {
+                ForEach(items) { item in
+                    TaskSidebarCard(
+                        item: item,
+                        isSelected: item.id == selectedID,
+                        onSelect: { onSelect(item.id) },
+                        onOpen: { onOpen(item.id, $0) }
+                    )
+                }
             }
+            .padding([.horizontal, .bottom], 8)
         }
-        .padding(.horizontal, TaskCardMetrics.outerPadding)
-        .padding(.bottom, TaskCardMetrics.outerPadding)
-
-        if metrics.totalHeight(items.map(Self.card)) <= size.height - Self.headerHeight {
-            stack.frame(maxHeight: .infinity, alignment: .top)
-        } else {
-            ScrollView { stack }
-        }
-    }
-
-    private func card(_ item: Item, _ metrics: TaskCardMetrics) -> some View {
-        TaskSidebarCard(
-            item: item,
-            isSelected: item.id == selectedID,
-            metrics: metrics,
-            height: metrics.height(of: Self.card(item)),
-            thumbnail: { thumbnail(item.id) },
-            onSelect: { onSelect(item.id) },
-            onOpen: { onOpen(item.id, $0) }
-        )
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 

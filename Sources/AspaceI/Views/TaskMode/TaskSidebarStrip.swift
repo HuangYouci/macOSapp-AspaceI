@@ -18,12 +18,7 @@ struct TaskSidebarStrip: View {
                 .frame(height: TaskSidebarView.headerHeight)
             ScrollView {
                 VStack(spacing: 4) {
-                    ForEach(items.filter { !$0.isOther }) { cell($0) }
-                    let others = items.filter(\.isOther)
-                    if !others.isEmpty {
-                        Divider().padding(.horizontal, 8).padding(.vertical, 4)
-                        ForEach(others) { cell($0) }
-                    }
+                    ForEach(items) { cell($0) }
                 }
                 .padding(.horizontal, 5)
                 .padding(.bottom, 8)
