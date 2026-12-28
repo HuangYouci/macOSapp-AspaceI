@@ -8,11 +8,11 @@ struct TaskModeTests {
     private let wide = CGRect(x: -515, y: -1440, width: 2560, height: 1440)
     private let laptop = CGRect(x: 0, y: 33, width: 1452, height: 949)
 
-    @Test("大螢幕的側欄停在寬度上限，工作區接在右邊到底")
+    @Test("沒拖過時大螢幕的側欄是預設寬度，工作區接在右邊到底")
     func wideLayout() {
         let sidebar = TaskModeLayout.sidebarFrame(in: wide)
         let main = TaskModeLayout.mainFrame(in: wide)
-        #expect(sidebar.width == TaskModeLayout.maxSidebarWidth)
+        #expect(sidebar.width == TaskModeLayout.defaultSidebarWidth)
         #expect(sidebar.minX == wide.minX + TaskModeLayout.margin)
         #expect(main.minX == sidebar.maxX + TaskModeLayout.margin)
         #expect(main.maxX == wide.maxX - TaskModeLayout.margin)
@@ -23,8 +23,10 @@ struct TaskModeTests {
     @Test("小螢幕的側欄依比例縮小，不會吃掉工作區")
     func narrowLayout() {
         let narrow = CGRect(x: 0, y: 0, width: 800, height: 600)
-        #expect(TaskModeLayout.sidebarWidth(in: narrow) == 160)
-        #expect(TaskModeLayout.mainFrame(in: narrow).width == 800 - 160 - TaskModeLayout.margin * 3)
+        #expect(TaskModeLayout.sidebarWidth(in: laptop) == 290)
+        // 再小也留得下縮圖旁邊的名稱與額度。
+        #expect(TaskModeLayout.sidebarWidth(in: narrow) == TaskModeLayout.minSidebarWidth)
+        #expect(TaskModeLayout.mainFrame(in: narrow).width == 800 - TaskModeLayout.minSidebarWidth - TaskModeLayout.margin * 3)
     }
 
     @Test("側欄與工作區都在螢幕可用範圍內、互不重疊")
@@ -144,5 +146,116 @@ struct TaskModeTests {
         let swapped = TaskModeLayout.swappedFrames(original, screens: [laptopScreen, wideScreen], visible: [laptop, wide])
         #expect(swapped[1] == wide)
         #expect(swapped[2] == elsewhere)
+    }
+
+    @Test("拖出來的側欄寬度收在上下限內，工作區剛好填滿剩下的空間")
+    func draggedWidth() {
+        for (preferred, expected) in [(360, 360), (190, TaskModeLayout.minSidebarWidth), (2000, TaskModeLayout.maxSidebarWidth), (120, TaskModeLayout.collapsedSidebarWidth)] as [(CGFloat, CGFloat)] {
+            let sidebar = TaskModeLayout.sidebarFrame(in: wide, preferred: preferred)
+            let main = TaskModeLayout.mainFrame(in: wide, preferred: preferred)
+            #expect(sidebar.width == expected)
+            #expect(main.minX == sidebar.maxX + TaskModeLayout.margin)
+            #expect(main.maxX == wide.maxX - TaskModeLayout.margin)
+        }
+        // 大螢幕上拖的寬度換到小螢幕時不會吃掉工作區。
+        #expect(TaskModeLayout.sidebarWidth(in: CGRect(x: 0, y: 0, width: 800, height: 600), preferred: 480) == 320)
+    }
+
+    @Test("拖到很窄收成一條；從收起來拉開先回到原本的寬度，再拉才跟著滑鼠")
+    func collapsing() {
+        let expanded: CGFloat = 340
+        #expect(TaskModeLayout.isCollapsed(TaskModeLayout.sidebarWidth(in: wide, preferred: 150)))
+        #expect(!TaskModeLayout.isCollapsed(TaskModeLayout.sidebarWidth(in: wide, preferred: 200)))
+        #expect(TaskModeLayout.preferredWidth(dragged: 150, startedCollapsed: false, expanded: expanded) == 150)
+        #expect(TaskModeLayout.preferredWidth(dragged: 70, startedCollapsed: true, expanded: expanded) == TaskModeLayout.collapsedSidebarWidth)
+        #expect(TaskModeLayout.preferredWidth(dragged: 120, startedCollapsed: true, expanded: expanded) == expanded)
+        #expect(TaskModeLayout.preferredWidth(dragged: 500, startedCollapsed: true, expanded: expanded) == 500)
+    }
+
+    @Test("拖工作區視窗的左邊緣時側欄跟著變寬變窄，移動視窗或拖別的邊不算")
+    func followsDraggedEdge() {
+        let workspace = TaskModeLayout.mainFrame(in: wide)
+        let dragged = CGRect(x: workspace.minX + 80, y: workspace.minY, width: workspace.width - 80, height: workspace.height)
+        #expect(TaskModeLayout.sidebarWidth(following: dragged, workspace: workspace, in: wide) == TaskModeLayout.defaultSidebarWidth + 80)
+        #expect(TaskModeLayout.sidebarWidth(following: workspace, workspace: workspace, in: wide) == nil)
+        #expect(TaskModeLayout.sidebarWidth(following: workspace.offsetBy(dx: 80, dy: 0), workspace: workspace, in: wide) == nil)
+        let shorter = CGRect(x: workspace.minX + 80, y: workspace.minY, width: workspace.width - 80, height: workspace.height - 50)
+        #expect(TaskModeLayout.sidebarWidth(following: shorter, workspace: workspace, in: wide) == nil)
+    }
+
+    @Test("離開位置的視窗調回工作區；隱藏、全螢幕、使用者拖到別的螢幕的不動，點了才叫回來")
+    func fitsStrays() {
+        let target = TaskModeLayout.mainFrame(in: wide)
+        let elsewhere = CGRect(x: 100, y: 100, width: 800, height: 600)
+        let isElsewhere: (CGRect) -> Bool = { $0 == elsewhere }
+        func window(_ id: CGWindowID, _ frame: CGRect, isParked: Bool = false, isFullScreen: Bool = false) -> TaskWindow {
+            TaskWindow(id: id, pid: 1, title: "", frame: frame, isParked: isParked, isFullScreen: isFullScreen)
+        }
+        var fit = TaskWorkspaceFit()
+        // 沒待過工作區的在別的螢幕上，是還沒搬進來，要搬。
+        let first = fit.windowsToFit([
+            window(1, target), window(2, elsewhere), window(3, target.insetBy(dx: 0, dy: -16)),
+            window(4, elsewhere, isParked: true), window(5, wide, isFullScreen: true)
+        ], target: target, isElsewhere: isElsewhere)
+        #expect(first.map(\.id) == [2, 3])
+
+        #expect(fit.windowsToFit([window(1, elsewhere)], target: target, isElsewhere: isElsewhere).isEmpty)
+        fit.recall(1)
+        #expect(fit.windowsToFit([window(1, elsewhere)], target: target, isElsewhere: isElsewhere).map(\.id) == [1])
+    }
+
+    @Test("螢幕剛變動時系統挪走的視窗要收回來，不當成使用者拿出去的")
+    func recollectsAfterDisplayChange() {
+        let target = TaskModeLayout.mainFrame(in: wide)
+        let elsewhere = CGRect(x: 100, y: 100, width: 800, height: 600)
+        var fit = TaskWorkspaceFit()
+        let inPlace = [TaskWindow(id: 1, pid: 1, title: "", frame: target)]
+        let moved = [TaskWindow(id: 1, pid: 1, title: "", frame: elsewhere)]
+        _ = fit.windowsToFit(inPlace, target: target) { $0 == elsewhere }
+        fit.reset()
+        _ = fit.windowsToFit(inPlace, target: target, marksSettled: false) { $0 == elsewhere }
+        #expect(fit.windowsToFit(moved, target: target, marksSettled: false) { $0 == elsewhere }.map(\.id) == [1])
+    }
+
+    @Test("App 不肯照大小的視窗試幾次就放棄，工作區大小變了再試")
+    func givesUpOnStubbornWindows() {
+        let target = TaskModeLayout.mainFrame(in: wide)
+        let stubborn = [TaskWindow(id: 1, pid: 1, title: "", frame: target.insetBy(dx: -40, dy: 0))]
+        var fit = TaskWorkspaceFit()
+        for _ in 0..<TaskWorkspaceFit.maxAttempts {
+            #expect(!fit.windowsToFit(stubborn, target: target) { _ in false }.isEmpty)
+            fit.recordAttempt([1])
+        }
+        #expect(fit.windowsToFit(stubborn, target: target) { _ in false }.isEmpty)
+        fit.targetChanged()
+        #expect(!fit.windowsToFit(stubborn, target: target) { _ in false }.isEmpty)
+    }
+
+    @Test("剛調完側欄、還沒跟上新大小的視窗不算貼齊，不能反過來當成使用者拖了邊緣")
+    func laggingWindowIsNotAligned() {
+        let target = TaskModeLayout.mainFrame(in: wide)
+        let window = [TaskWindow(id: 1, pid: 1, title: "", frame: target)]
+        var fit = TaskWorkspaceFit()
+        _ = fit.windowsToFit(window, target: target) { _ in false }
+        #expect(fit.aligned == [1])
+        fit.targetChanged()
+        #expect(fit.aligned.isEmpty)
+        _ = fit.windowsToFit(window, target: TaskModeLayout.mainFrame(in: wide, preferred: 360)) { _ in false }
+        #expect(fit.aligned.isEmpty)
+    }
+
+    @MainActor
+    @Test("App 還在跑就一定有一格：有幾個視窗就幾格，一個都沒有時留一格可以叫回來")
+    func everyRunningAppKeepsRow() {
+        let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let first = TaskWindow(id: 7, pid: 1, title: "甲", frame: frame)
+        let second = TaskWindow(id: 8, pid: 1, title: "乙", frame: frame, isParked: true)
+        typealias Row = TaskModeManager.Row
+        #expect(TaskModeManager.rows(pids: [1], windows: [1: [first, second]], unread: []) == [
+            Row(id: .window(7), title: "甲", state: .visible), Row(id: .window(8), title: "乙", state: .hidden)
+        ])
+        #expect(TaskModeManager.rows(pids: [1], windows: [:], unread: []) == [Row(id: .app(1), title: "", state: .hidden)])
+        #expect(TaskModeManager.rows(pids: [1], windows: [:], unread: [1]) == [Row(id: .app(1), title: "", state: .loading)])
+        #expect(TaskModeManager.rows(pids: [], windows: [:], unread: []).isEmpty)
     }
 }

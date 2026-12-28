@@ -11,7 +11,7 @@ final class WindowThumbnailCapturer {
     private static let framesPerSecond: Int32 = 3
     private static let logger = Logger(subsystem: "com.huangyouci.AspaceI", category: "TaskMode")
 
-    private var streams: [CGWindowID: (stream: SCStream, output: ThumbnailOutput)] = [:]
+    private var streams: [CGWindowID: (stream: SCStream, output: ThumbnailOutput, size: PixelSize)] = [:]
     private var pending: Set<CGWindowID> = []
     private let onFrame: (CGWindowID, CGImage) -> Void
 
@@ -19,12 +19,25 @@ final class WindowThumbnailCapturer {
         self.onFrame = onFrame
     }
 
-    /// 開好還沒有串流的視窗，關掉已經不在清單裡的。
-    func update(windowIDs: Set<CGWindowID>, pixelWidth: Int) async {
-        for id in streams.keys where !windowIDs.contains(id) {
+    /// 開好還沒有串流的視窗，關掉已經不在清單裡的。`windows` 是各視窗現在的大小；
+    /// 縮圖要的寬度或視窗的比例變了就改串流的設定，不改的話畫面會糊，或上下左右多出黑邊。
+    func update(windows: [CGWindowID: CGSize], pixelWidth: Int) async {
+        for id in streams.keys where windows[id] == nil {
             await stop(id)
         }
-        let missing = windowIDs.subtracting(streams.keys).subtracting(pending)
+        for (id, entry) in streams {
+            guard let window = windows[id] else { continue }
+            let size = PixelSize(width: pixelWidth, window: window)
+            guard size != entry.size else { continue }
+            do {
+                try await entry.stream.updateConfiguration(Self.configuration(size))
+                streams[id]?.size = size
+            } catch {
+                Self.logger.notice("縮圖串流改不了大小，重開：\(error.localizedDescription, privacy: .public)")
+                await stop(id)
+            }
+        }
+        let missing = Set(windows.keys).subtracting(streams.keys).subtracting(pending)
         guard !missing.isEmpty else { return }
         pending.formUnion(missing)
         defer { pending.subtract(missing) }
@@ -47,30 +60,54 @@ final class WindowThumbnailCapturer {
         }
     }
 
-    private func start(_ window: SCWindow, pixelWidth: Int) async {
+    private struct PixelSize: Equatable {
+        let width: Int
+        let height: Int
+
+        init(width: Int, window: CGSize) {
+            self.width = width
+            height = max(Int((CGFloat(width) * window.height / max(window.width, 1)).rounded()), 1)
+        }
+    }
+
+    private static func configuration(_ size: PixelSize) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
-        let aspect = window.frame.height / max(window.frame.width, 1)
-        configuration.width = pixelWidth
-        configuration.height = max(Int(CGFloat(pixelWidth) * aspect), 1)
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: Self.framesPerSecond)
+        configuration.width = size.width
+        configuration.height = size.height
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: framesPerSecond)
         configuration.queueDepth = 3
         configuration.showsCursor = false
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.scalesToFit = true
         configuration.preservesAspectRatio = true
+        // 預設會連附屬的小視窗（提示、彈出選單）一起截，畫面要塞下兩個，主視窗就縮成一半（2026-12-28 五個視窗中四個這樣）。
+        configuration.includeChildWindows = false
+        return configuration
+    }
 
+    private func start(_ window: SCWindow, pixelWidth: Int) async {
         let id = window.windowID
+        let size = PixelSize(width: pixelWidth, window: window.frame.size)
         let output = ThumbnailOutput(id: id) { [weak self] id, image in
             Task { @MainActor in self?.onFrame(id, image.value) }
         }
-        let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration, delegate: nil)
+        // 螢幕睡眠等情況串流會自己停掉，不拿掉的話那格縮圖會永遠停在最後一張；拿掉後下一輪會重開。
+        output.onStop = { [weak self] id in
+            Task { @MainActor in self?.streamStopped(id) }
+        }
+        let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: Self.configuration(size), delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: ThumbnailOutput.queue)
             try await stream.startCapture()
-            streams[id] = (stream, output)
+            streams[id] = (stream, output, size)
         } catch {
             Self.logger.error("縮圖串流開不起來：\(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    private func streamStopped(_ id: CGWindowID) {
+        guard streams.removeValue(forKey: id) != nil else { return }
+        Self.logger.notice("縮圖串流被系統停掉，下一輪重開")
     }
 
     private func stop(_ id: CGWindowID) async {
@@ -90,12 +127,14 @@ struct SendableImage: @unchecked Sendable {
 }
 
 /// 收串流畫面並轉成 CGImage。在串流自己的佇列上執行。
-private final class ThumbnailOutput: NSObject, SCStreamOutput, @unchecked Sendable {
+private final class ThumbnailOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     static let queue = DispatchQueue(label: "com.huangyouci.AspaceI.thumbnails", qos: .utility)
     private static let context = CIContext()
 
     private let id: CGWindowID
     private let handler: @Sendable (CGWindowID, SendableImage) -> Void
+    /// 只在串流開始前設一次。
+    var onStop: (@Sendable (CGWindowID) -> Void)?
 
     init(id: CGWindowID, handler: @escaping @Sendable (CGWindowID, SendableImage) -> Void) {
         self.id = id
@@ -108,6 +147,10 @@ private final class ThumbnailOutput: NSObject, SCStreamOutput, @unchecked Sendab
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         guard let cgImage = Self.context.createCGImage(image, from: image.extent) else { return }
         handler(id, SendableImage(value: cgImage))
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        onStop?(id)
     }
 
     /// 畫面沒變時串流也會送「閒置」格，裡面沒有影像。
