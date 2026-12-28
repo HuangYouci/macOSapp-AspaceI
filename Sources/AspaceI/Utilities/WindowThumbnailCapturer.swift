@@ -13,14 +13,19 @@ final class WindowThumbnailCapturer {
 
     private var streams: [CGWindowID: (stream: SCStream, output: ThumbnailOutput)] = [:]
     private var pending: Set<CGWindowID> = []
+    private var pixelWidth = 0
     private let onFrame: (CGWindowID, CGImage) -> Void
 
     init(onFrame: @escaping (CGWindowID, CGImage) -> Void) {
         self.onFrame = onFrame
     }
 
-    /// 開好還沒有串流的視窗，關掉已經不在清單裡的。
+    /// 開好還沒有串流的視窗，關掉已經不在清單裡的。寬度變了就全部重開，縮圖才不會糊或比例不對。
     func update(windowIDs: Set<CGWindowID>, pixelWidth: Int) async {
+        if pixelWidth != self.pixelWidth {
+            self.pixelWidth = pixelWidth
+            await stopAll()
+        }
         for id in streams.keys where !windowIDs.contains(id) {
             await stop(id)
         }
@@ -63,7 +68,11 @@ final class WindowThumbnailCapturer {
         let output = ThumbnailOutput(id: id) { [weak self] id, image in
             Task { @MainActor in self?.onFrame(id, image.value) }
         }
-        let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration, delegate: nil)
+        // 螢幕睡眠等情況串流會自己停掉，不拿掉的話那格縮圖會永遠停在最後一張；拿掉後下一輪會重開。
+        output.onStop = { [weak self] id in
+            Task { @MainActor in self?.streamStopped(id) }
+        }
+        let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration, delegate: output)
         do {
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: ThumbnailOutput.queue)
             try await stream.startCapture()
@@ -71,6 +80,11 @@ final class WindowThumbnailCapturer {
         } catch {
             Self.logger.error("縮圖串流開不起來：\(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    private func streamStopped(_ id: CGWindowID) {
+        guard streams.removeValue(forKey: id) != nil else { return }
+        Self.logger.notice("縮圖串流被系統停掉，下一輪重開")
     }
 
     private func stop(_ id: CGWindowID) async {
@@ -90,12 +104,14 @@ struct SendableImage: @unchecked Sendable {
 }
 
 /// 收串流畫面並轉成 CGImage。在串流自己的佇列上執行。
-private final class ThumbnailOutput: NSObject, SCStreamOutput, @unchecked Sendable {
+private final class ThumbnailOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     static let queue = DispatchQueue(label: "com.huangyouci.AspaceI.thumbnails", qos: .utility)
     private static let context = CIContext()
 
     private let id: CGWindowID
     private let handler: @Sendable (CGWindowID, SendableImage) -> Void
+    /// 只在串流開始前設一次。
+    var onStop: (@Sendable (CGWindowID) -> Void)?
 
     init(id: CGWindowID, handler: @escaping @Sendable (CGWindowID, SendableImage) -> Void) {
         self.id = id
@@ -108,6 +124,10 @@ private final class ThumbnailOutput: NSObject, SCStreamOutput, @unchecked Sendab
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         guard let cgImage = Self.context.createCGImage(image, from: image.extent) else { return }
         handler(id, SendableImage(value: cgImage))
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        onStop?(id)
     }
 
     /// 畫面沒變時串流也會送「閒置」格，裡面沒有影像。
