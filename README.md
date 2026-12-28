@@ -79,7 +79,9 @@ App 有更新、或某個實例已經比其他的新時，該組會出現「更�
 
 ### 任務管理
 
-設定 > 一般 > 任務管理。選一個螢幕，左邊側欄列出所有正在跑的 Claude、Codex、Antigravity（即時縮圖、名稱、額度），右邊放大選中的那個；點側欄就切換，視窗關掉收起來的也從這裡叫回來。拖曳中間的縫調整側欄寬度，右邊的視窗自動填滿剩下的空間；連點兩下還原。在設定主頁選螢幕、按開始即可，沒有快捷鍵。
+設定 > 一般 > 任務管理。選一個螢幕，左邊側欄列出所有正在跑的 Claude、Codex、Antigravity，每個一張卡片：即時縮圖、額度（剩 25% 以下黃色、10% 以下紅色）、正在做的對話（藍圈進行中、綠點做完輪到你、灰點看過了）。右邊放大選中的那個；點卡片切換，點某個對話直接開到那個對話，視窗關掉收起來的也從這裡叫回來。同一個螢幕上的其他視窗列在下面，點了拉到最前面。⌃1 到 ⌃9 對應卡片上的號碼。
+
+拖曳中間的縫調整側欄寬度，右邊的視窗自動填滿剩下的空間；拖到很窄會收成一條，往右拖展開；連點兩下還原。在設定主頁選螢幕、按開始即可。
 
 - 需要輔助使用權限；縮圖另需螢幕錄製權限，沒有時只顯示平台圖示。
 - 沒選中的視窗疊在工作區後面；結束時放回開啟前的位置。
@@ -153,7 +155,7 @@ open /Applications/AspaceI.app
 | 實例設定與資料夾 | `~/Library/Application Support/AspaceI/` |
 | 實例用的 App 複本 | `~/Library/Application Support/AspaceI/Apps.noindex/` |
 | 螢幕互換組合與快捷鍵 | `UserDefaults`：`displaySwapRules`、`displaySwapAnimates` |
-| 任務管理螢幕、側欄寬度 | `UserDefaults`：`taskModeDisplay`、`taskModeSidebarWidth` |
+| 任務管理螢幕、側欄寬度、是否收起 | `UserDefaults`：`taskModeDisplay`、`taskModeSidebarWidth`、`taskModeSidebarCollapsed` |
 
 完整移除：結束 App、刪除 `/Applications/AspaceI.app` 與上述資料夾，並在「鑰匙圈存取」刪除 `com.huangyouci.AspaceI` 項目。
 
