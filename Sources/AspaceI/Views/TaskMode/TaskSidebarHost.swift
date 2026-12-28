@@ -8,17 +8,15 @@ struct TaskSidebarHost: View {
         TaskSidebarView(
             items: manager.sidebarItems,
             selectedID: manager.selectedID.map { .window($0) },
-            width: manager.sidebarWidth,
+            size: manager.sidebarSize,
+            aspect: manager.workspaceAspect,
             thumbnail: { id in
                 guard case .window(let window) = id else { return nil }
                 return manager.thumbnails[window]?.image
             },
-            onSelect: { id in
-                switch id {
-                case .window(let window): manager.select(window)
-                case .app(let pid): manager.reopen(pid: pid)
-                }
-            },
+            onSelect: { manager.open($0) },
+            onOpen: { manager.open($0, conversation: $1) },
+            onToggleCollapsed: { manager.toggleCollapsed() },
             onExit: { Task { await manager.deactivate() } }
         )
     }

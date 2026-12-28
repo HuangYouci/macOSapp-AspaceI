@@ -2,19 +2,29 @@ import AppKit
 import Observation
 import os
 
-/// 任務管理：在選定的螢幕上，左邊側欄列出所有正在跑的 AI 工具（即時縮圖、名稱、額度），
-/// 右邊工作區放選中的那個。所有接手的視窗都調成工作區大小疊在一起，切換只是把那個拉到最前面；
+/// 任務管理：在選定的螢幕上，左邊側欄列出所有正在跑的 AI 工具（即時縮圖、額度、正在做的事）與這個螢幕的其他視窗，
+/// 右邊工作區放選中的那個。其他視窗只負責切過去，不動它的位置大小。所有接手的視窗都調成工作區大小疊在一起，切換只是把那個拉到最前面；
 /// 拖中間的縫調側欄寬度，視窗跟著填滿剩下的空間。結束時把視窗放回開始前的位置。
 @MainActor
 @Observable
 final class TaskModeManager {
     private static let displayKey = "taskModeDisplay"
+    /// 展開時的寬度，收起來時也留著，展開才回得去。
     private static let sidebarWidthKey = "taskModeSidebarWidth"
+    private static let sidebarCollapsedKey = "taskModeSidebarCollapsed"
     /// 已拿掉的快捷鍵（2026-10-29），舊版存的值在啟動時清掉。
     private static let legacyShortcutKey = "taskModeShortcut"
     /// 新開的視窗、切換、關掉的視窗最慢這麼久會反映到側欄。
     private static let refreshInterval: Duration = .milliseconds(1500)
-    private static let thumbnailPointWidth: CGFloat = 200
+    /// 縮圖截多大一次跳一級：對話多一行少一行時縮圖會差幾點，跟著改的話所有串流都要重開。
+    private static let thumbnailStep: CGFloat = 60
+    /// 讀對話狀態比掃視窗久，隔一輪讀一次。
+    private static let conversationInterval = 2
+    /// 這麼久沒碰滑鼠鍵盤就當成人不在，這段期間做完的不算看過。
+    private static let awayAfter: TimeInterval = 120
+    private static let hotKeyGroup = "taskMode"
+    /// 數字鍵 1 到 9 的實體鍵編號，不是照順序排的。
+    private static let digitKeys: [(id: UUID, keyCode: UInt32)] = [18, 19, 20, 21, 23, 22, 26, 28, 25].map { (UUID(), $0) }
     /// 螢幕睡眠、喚醒、重新接線時會短暫消失再回來，等這麼久還沒回來才當成拔掉。
     private static let displayGrace: Duration = .seconds(10)
     /// 螢幕變動後，系統自己挪視窗的這段時間。
@@ -32,10 +42,13 @@ final class TaskModeManager {
     private(set) var isTrusted = false
     private(set) var canCaptureScreen = false
     private(set) var windows: [TaskWindow] = []
+    /// 同一個螢幕上其他 App 的視窗。
+    private(set) var otherWindows: [TaskWindow] = []
     private(set) var sidebarItems: [TaskSidebarView.Item] = []
     private(set) var selectedID: CGWindowID?
-    /// 側欄目前的寬度，版面依它決定縮圖多大。
-    private(set) var sidebarWidth: CGFloat = TaskModeLayout.defaultSidebarWidth
+    /// 側欄目前的大小與工作區的高寬比，版面依它們決定縮圖多大。
+    private(set) var sidebarSize = CGSize(width: TaskModeLayout.defaultSidebarWidth, height: 0)
+    private(set) var workspaceAspect: CGFloat = 0.6
     /// 每個視窗一個盒子，新畫面只寫進盒子：只有那張縮圖重畫，不會每秒好幾次把整個側欄重畫。
     private(set) var thumbnails: [CGWindowID: Thumbnail] = [:]
     var errorMessage: String?
@@ -58,7 +71,15 @@ final class TaskModeManager {
     @ObservationIgnored private var fit = TaskWorkspaceFit()
     /// 使用者拖出來的寬度，沒拖過是 nil。
     @ObservationIgnored private var preferredWidth: CGFloat?
+    /// 展開時的寬度，沒調過是 nil。
+    @ObservationIgnored private var expandedWidth: CGFloat?
     @ObservationIgnored private var isResizing = false
+    @ObservationIgnored private var resizeStartedCollapsed = false
+    @ObservationIgnored private var conversationRecords: [UUID: [TaskConversationRecord]] = [:]
+    /// 使用者在任務管理裡看著的對話，最後一次看是什麼時候。
+    @ObservationIgnored private var viewedConversations: [String: Date] = [:]
+    @ObservationIgnored private var hotKeyCount = 0
+    @ObservationIgnored private var unavailableHotKeys: Set<UUID> = []
     /// 拖曳中最新的工作區大小；視窗跟不上時中間的略過，只追最新的。
     @ObservationIgnored private var liveTarget: CGRect?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
@@ -71,7 +92,8 @@ final class TaskModeManager {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         display = Self.decode(DisplayReference.self, from: defaults.data(forKey: Self.displayKey))
-        preferredWidth = (defaults.object(forKey: Self.sidebarWidthKey) as? Double).map { CGFloat($0) }
+        expandedWidth = (defaults.object(forKey: Self.sidebarWidthKey) as? Double).map { max(CGFloat($0), TaskModeLayout.minSidebarWidth) }
+        preferredWidth = defaults.bool(forKey: Self.sidebarCollapsedKey) ? TaskModeLayout.collapsedSidebarWidth : expandedWidth
         defaults.removeObject(forKey: Self.legacyShortcutKey)
         capturer = WindowThumbnailCapturer { [weak self] id, image in
             guard let self, isActive else { return }
@@ -151,8 +173,9 @@ final class TaskModeManager {
         isActive = true
         errorMessage = nil
         fit = TaskWorkspaceFit()
-        sidebarWidth = TaskModeLayout.sidebarWidth(in: target.visibleFrame, preferred: preferredWidth)
+        measure(target)
         await instances?.refreshRunning()
+        await refreshConversations()
         panel.show(
             frame: sidebarFrame(in: target),
             content: TaskSidebarHost(manager: self),
@@ -191,6 +214,7 @@ final class TaskModeManager {
         liveTarget = nil
         isResizing = false
         panel.hide()
+        setHotKeys(count: 0)
         await liveTask?.value
         // 正在搬視窗的那一輪要先做完，否則它會把剛還原的視窗又搬回工作區。
         while isRefreshing {
@@ -207,6 +231,8 @@ final class TaskModeManager {
         _ = await Task.detached { service.place(box.moves) }.value
 
         windows = []
+        otherWindows = []
+        conversationRecords = [:]
         sidebarItems = []
         thumbnails = [:]
         elements = [:]
@@ -215,14 +241,45 @@ final class TaskModeManager {
         activeDisplay = nil
     }
 
+    /// 點卡片或按 ⌃ 數字。
+    func open(_ id: TaskSidebarView.Item.ID) {
+        switch id {
+        case .window(let window): select(window)
+        case .app(let pid): reopen(pid: pid)
+        }
+    }
+
+    /// 切到那個視窗，再請 App 開到這個對話。App 沒有提供連結的（Antigravity）只切視窗。
+    /// 複本的 bundle id 都一樣，要指定 App 的路徑才會送到對的那個（2026-12-28 用兩個假 App 實測）。
+    func open(_ id: TaskSidebarView.Item.ID, conversation: TaskConversation) {
+        open(id)
+        let pid: pid_t? = switch id {
+        case .window(let window): windows.first { $0.id == window }?.pid
+        case .app(let pid): pid
+        }
+        guard !conversation.isOpen, let link = conversation.link,
+              let bundle = pid.flatMap(NSRunningApplication.init(processIdentifier:))?.bundleURL else { return }
+        Task {
+            do {
+                _ = try await NSWorkspace.shared.open([link], withApplicationAt: bundle, configuration: NSWorkspace.OpenConfiguration())
+            } catch {
+                Self.logger.error("開不到指定的對話，只切到視窗：\(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// 把視窗拉到最前面並把它的 App 叫到前景，鍵盤輸入才會進去。
     /// 選取框先換過去；拉視窗走 Accessibility，App 回應慢時會等，放到背景做，側欄才不會凍住。
     func select(_ id: CGWindowID) {
-        guard let display = activeDisplay, let element = elements[id], let window = windows.first(where: { $0.id == id }) else { return }
+        guard let display = activeDisplay, let element = elements[id] else { return }
+        let managed = windows.first { $0.id == id }
+        guard let window = managed ?? otherWindows.first(where: { $0.id == id }) else { return }
         selectedID = id
-        fit.recall(id)
-        // 拖到別的螢幕的也一起叫回工作區。
-        let target = window.isFullScreen ? nil : workspace(in: display)
+        if managed != nil {
+            fit.recall(id)
+        }
+        // 拖到別的螢幕的也一起叫回工作區；其他 App 的視窗只拉到最前面，位置大小不動。
+        let target = managed == nil || window.isFullScreen ? nil : workspace(in: display)
         pendingSelection = (id, .now + Self.selectionHold)
         let box = RaiseTarget(element: element)
         let pid = window.pid
@@ -268,8 +325,11 @@ final class TaskModeManager {
 
     /// 拖曳中：側欄馬上跟著，工作區最上面那個視窗也跟著縮放；疊在後面的放開才一起調，不然每個 App 都在重排畫面。
     private func resizeSidebar(to width: CGFloat) {
-        isResizing = true
-        applySidebarWidth(width)
+        if !isResizing {
+            isResizing = true
+            resizeStartedCollapsed = isCollapsed
+        }
+        applySidebarWidth(TaskModeLayout.preferredWidth(dragged: width, startedCollapsed: resizeStartedCollapsed, expanded: expandedSidebarWidth))
         guard let display = activeDisplay else { return }
         liveTarget = workspace(in: display)
         guard liveTask == nil else { return }
@@ -284,20 +344,55 @@ final class TaskModeManager {
 
     private func endResizingSidebar() {
         isResizing = false
-        if let preferredWidth {
-            defaults.set(Double(preferredWidth), forKey: Self.sidebarWidthKey)
-        }
+        saveSidebarWidth()
         Task {
             await liveTask?.value
             await refresh()
         }
     }
 
+    /// 連點兩下把手：展開時回到預設寬度，收起來時展開。
     private func resetSidebarWidth() {
-        defaults.removeObject(forKey: Self.sidebarWidthKey)
         isResizing = false
+        guard !isCollapsed else {
+            toggleCollapsed()
+            return
+        }
         applySidebarWidth(nil)
+        saveSidebarWidth()
         Task { await refresh() }
+    }
+
+    func toggleCollapsed() {
+        applySidebarWidth(isCollapsed ? expandedWidth : TaskModeLayout.collapsedSidebarWidth)
+        saveSidebarWidth()
+        Task { await refresh() }
+    }
+
+    private var isCollapsed: Bool {
+        TaskModeLayout.isCollapsed(sidebarSize.width)
+    }
+
+    private var expandedSidebarWidth: CGFloat {
+        guard let activeDisplay else { return TaskModeLayout.defaultSidebarWidth }
+        return TaskModeLayout.sidebarWidth(in: activeDisplay.visibleFrame, preferred: expandedWidth)
+    }
+
+    private func saveSidebarWidth() {
+        defaults.set(isCollapsed, forKey: Self.sidebarCollapsedKey)
+        guard !isCollapsed else { return }
+        expandedWidth = preferredWidth
+        if let preferredWidth {
+            defaults.set(Double(preferredWidth), forKey: Self.sidebarWidthKey)
+        } else {
+            defaults.removeObject(forKey: Self.sidebarWidthKey)
+        }
+    }
+
+    private func measure(_ display: ConnectedDisplay) {
+        sidebarSize = sidebarFrame(in: display).size
+        let area = workspace(in: display)
+        workspaceAspect = area.height / max(area.width, 1)
     }
 
     /// 只改版面，不存檔。
@@ -305,14 +400,14 @@ final class TaskModeManager {
         guard let display = activeDisplay else { return }
         let width = TaskModeLayout.sidebarWidth(in: display.visibleFrame, preferred: preferred)
         preferredWidth = preferred.map { _ in width }
-        guard width != sidebarWidth else { return }
-        sidebarWidth = width
+        guard width != sidebarSize.width else { return }
+        measure(display)
         panel.move(to: sidebarFrame(in: display))
         fit.targetChanged()
     }
 
     private func fitFrontWindow(to target: CGRect) async {
-        guard isActive, let id = selectedID, let element = elements[id],
+        guard isActive, let id = windows.first(where: { !$0.isParked })?.id, let element = elements[id],
               let index = windows.firstIndex(where: { $0.id == id }),
               !windows[index].isParked, !windows[index].isFullScreen, isOnActiveDisplay(windows[index].frame) else { return }
         let box = TaskMoves(moves: [(element, windows[index].frame, target, id)])
@@ -355,12 +450,58 @@ final class TaskModeManager {
     private func startRefreshLoop() {
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
+            var round = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.refreshInterval)
                 guard !Task.isCancelled else { return }
+                round += 1
+                if round.isMultiple(of: Self.conversationInterval) {
+                    await self?.refreshConversations()
+                }
                 await self?.refresh()
             }
         }
+    }
+
+    private func refreshConversations() async {
+        guard let instances else { return }
+        let sources = instances.groups.flatMap(\.all).compactMap { instance -> TaskConversationSource? in
+            guard let pid = instances.runningProcessIDs[instance.id]?.first,
+                  let directory = instances.conversationDirectory(for: instance) else { return nil }
+            return TaskConversationSource(
+                instanceID: instance.id,
+                platform: instance.platform,
+                directory: directory,
+                launchedAt: NSRunningApplication(processIdentifier: pid)?.launchDate
+            )
+        }
+        let records = await TaskConversationService.shared.read(sources)
+        guard isActive else { return }
+        conversationRecords = records
+    }
+
+    /// 使用者正看著的對話做完時算看過：Claude 只在切過去的那一刻記一次，一直開著看的話它不會再記。
+    private func markViewed(_ selection: CGWindowID?) {
+        guard let selection, let window = windows.first(where: { $0.id == selection }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
+              let any = CGEventType(rawValue: ~0),
+              CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) < Self.awayAfter,
+              let open = sidebarItems.first(where: { $0.id == .window(selection) })?.conversations.first(where: \.isOpen) else { return }
+        viewedConversations[open.id] = .now
+    }
+
+    /// 有幾張卡片就占用幾個數字，不多占。
+    private func setHotKeys(count: Int) {
+        let count = min(count, Self.digitKeys.count)
+        guard count != hotKeyCount else { return }
+        hotKeyCount = count
+        unavailableHotKeys = GlobalHotKeys.shared.set(Self.hotKeyGroup, Self.digitKeys.prefix(count).enumerated().map { index, key in
+            let shortcut = KeyShortcut(keyCode: key.keyCode, modifiers: KeyShortcut.control, keyLabel: "\(index + 1)")
+            return (key.id, shortcut, { [weak self] in
+                guard let self, sidebarItems.indices.contains(index) else { return }
+                open(sidebarItems[index].id)
+            })
+        })
     }
 
     /// App 開關後程序編號要重新判定（`ps`，在背景跑），切換 App 時馬上更新選中的那格。
@@ -410,29 +551,37 @@ final class TaskModeManager {
         let pids = Set(instances.runningProcessIDs.values.flatMap { $0 }.filter(TaskWindowService.isAlive))
         let service = windowService
         let previous = windows
+        let previousOthers = otherWindows
         let previousElements = TaskElements(elements: elements)
+        let screen = display.frame
         let scan = await Task.detached {
-            let fresh = service.scan(pids: pids, known: Set(previous.map(\.pid)))
+            let others = service.otherPIDs(on: screen, excluding: pids)
+            let fresh = service.scan(pids: pids.union(others), known: Set((previous + previousOthers).map(\.pid)), others: others)
             let candidates = previous.compactMap { window -> (id: CGWindowID, pid: pid_t, element: AXUIElement)? in
                 guard fresh.elements[window.id] == nil, fresh.listed[window.id] == nil,
                       let element = previousElements.elements[window.id] else { return nil }
                 return (window.id, window.pid, element)
             }
             let parked = service.parked(candidates, pids: pids)
-            return fresh.carryingOver(previous, elements: previousElements.elements, parked: parked)
+            return fresh.carryingOver(previous + previousOthers, elements: previousElements.elements, parked: parked)
         }.value
         guard isActive, displayLossTask == nil else { return }
 
+        let managed = scan.windows.filter { pids.contains($0.pid) }
+        let others = scan.windows.filter { !pids.contains($0.pid) && !$0.isParked && isOnActiveDisplay($0.frame) }
         // 關掉又打開的視窗會離開清單再回來，還原位置以第一次看到的為準，不能換成工作區。
-        for window in scan.windows where originalFrames[window.id] == nil {
+        for window in managed where originalFrames[window.id] == nil {
             originalFrames[window.id] = window.frame
         }
         elements = scan.elements
         // 內容沒變就不重設：觀察到的屬性一被寫入，整個側欄就會重畫。
-        if windows != scan.windows {
-            windows = scan.windows
+        if windows != managed {
+            windows = managed
         }
-        let current = Set(scan.windows.map(\.id))
+        if otherWindows != others {
+            otherWindows = others
+        }
+        let current = Set((managed + others).map(\.id))
         if thumbnails.keys.contains(where: { !current.contains($0) }) {
             thumbnails = thumbnails.filter { current.contains($0.key) }
         }
@@ -441,7 +590,7 @@ final class TaskModeManager {
 
         // 視窗清單由前到後排，第一個就是使用者現在看的那個，不論是點側欄還是自己點視窗切過去的。
         // 剛點過側欄時，疊放順序還沒跟上就維持點的那個；跟上了或過了時限才交還給清單。
-        let front = windows.first(where: { !$0.isParked })?.id ?? windows.first?.id
+        let front = scan.windows.first(where: { !$0.isParked && current.contains($0.id) })?.id ?? windows.first?.id
         let resolved = Self.resolveSelection(front: front, pending: pendingSelection, now: .now, current: current)
         if !resolved.keepsPending {
             pendingSelection = nil
@@ -450,15 +599,25 @@ final class TaskModeManager {
         if selectedID != selection {
             selectedID = selection
         }
-        let items = makeItems(pids: pids, unread: scan.unreadPIDs)
+        markViewed(selection)
+        var items = makeItems(pids: pids, unread: scan.unreadPIDs) + makeOtherItems()
+        setHotKeys(count: items.count)
+        for index in items.indices.prefix(hotKeyCount) where !unavailableHotKeys.contains(Self.digitKeys[index].id) {
+            items[index].shortcutNumber = index + 1
+        }
         if sidebarItems != items {
             sidebarItems = items
         }
         if canCaptureScreen {
             // 看不到的視窗截不到新畫面，停掉串流、留著最後一張縮圖。
-            let visible = Set(windows.filter { !$0.isParked }.map(\.id))
-            let width = max(Self.thumbnailPointWidth, TaskSidebarView.previewWidth(sidebarWidth: sidebarWidth))
-            await capturer?.update(windowIDs: visible, pixelWidth: Int(width * display.scale))
+            // 收成一條時沒有縮圖，全部停掉。
+            let visible = isCollapsed ? [] : windows.filter { !$0.isParked } + otherWindows
+            let preview = isCollapsed ? 0 : TaskSidebarView.metrics(items: items, size: sidebarSize, aspect: workspaceAspect).previewWidth
+            let width = max((preview / Self.thumbnailStep).rounded(.up), 1) * Self.thumbnailStep
+            await capturer?.update(
+                windows: Dictionary(visible.map { ($0.id, $0.frame.size) }, uniquingKeysWith: { first, _ in first }),
+                pixelWidth: Int(width * display.scale)
+            )
         }
     }
 
@@ -487,13 +646,10 @@ final class TaskModeManager {
 
     /// 拖工作區視窗的左邊緣等於拖中間的縫：側欄跟著變寬變窄，不把視窗彈回去。
     private func followDraggedEdge(in display: ConnectedDisplay) {
-        guard let selectedID, fit.aligned.contains(selectedID),
-              let window = windows.first(where: { $0.id == selectedID }), !window.isParked, !window.isFullScreen,
+        guard let window = windows.first(where: { !$0.isParked }), fit.aligned.contains(window.id), !window.isFullScreen,
               let width = TaskModeLayout.sidebarWidth(following: window.frame, workspace: workspace(in: display), in: display.visibleFrame) else { return }
-        applySidebarWidth(width)
-        if let preferredWidth {
-            defaults.set(Double(preferredWidth), forKey: Self.sidebarWidthKey)
-        }
+        applySidebarWidth(TaskModeLayout.preferredWidth(dragged: width, startedCollapsed: isCollapsed, expanded: expandedSidebarWidth))
+        saveSidebarWidth()
     }
 
     // MARK: 螢幕互換
@@ -550,7 +706,7 @@ final class TaskModeManager {
     /// 螢幕換了大小、位置，或 Dock 移動後，側欄與工作區照新的可用範圍重排。
     private func relayout() {
         guard let display = activeDisplay else { return }
-        sidebarWidth = TaskModeLayout.sidebarWidth(in: display.visibleFrame, preferred: preferredWidth)
+        measure(display)
         panel.move(to: sidebarFrame(in: display))
     }
 
@@ -592,21 +748,44 @@ final class TaskModeManager {
         guard let instances, let accounts else { return [] }
         let windowsByPID = Dictionary(grouping: windows, by: \.pid)
         let order = InstanceManager.groupOrder
-        return instances.groups.flatMap(\.all).flatMap { instance -> [TaskSidebarView.Item] in
+        return instances.groups.flatMap(\.all).flatMap { instance -> [(platform: PlatformKind, item: TaskSidebarView.Item)] in
             let running = (instances.runningProcessIDs[instance.id] ?? []).filter(pids.contains)
             guard !running.isEmpty else { return [] }
             let account = instances.currentAccount(for: instance, accounts: accounts)
             let name = account?.label ?? (instances.isDefault(instance) ? instance.platform.clientName : instance.name)
             let quota = Self.quota(account)
-            return Self.rows(pids: running, windows: windowsByPID, unread: unread).map { row in
-                TaskSidebarView.Item(id: row.id, platform: instance.platform, name: name, quota: quota, title: row.title, state: row.state)
+            return Self.rows(pids: running, windows: windowsByPID, unread: unread).enumerated().map { index, row in
+                var item = TaskSidebarView.Item(id: row.id, kind: .ai(instance.platform), name: name, quota: quota, title: row.title, state: row.state)
+                // 同一個實例開好幾個視窗時，對話只列在第一張卡片，不重複。
+                if index == 0 {
+                    let list = TaskConversation.list(conversationRecords[instance.id] ?? [], viewed: viewedConversations, windowTitle: row.title)
+                    item.conversations = list.visible
+                    item.hiddenConversationCount = list.hiddenCount
+                }
+                return (instance.platform, item)
             }
         }
         .sorted {
-            let lhs = (order.firstIndex(of: $0.platform) ?? 0, $0.name, $0.id)
-            let rhs = (order.firstIndex(of: $1.platform) ?? 0, $1.name, $1.id)
+            let lhs = (order.firstIndex(of: $0.platform) ?? 0, $0.item.name, $0.item.id)
+            let rhs = (order.firstIndex(of: $1.platform) ?? 0, $1.item.name, $1.item.id)
             return lhs < rhs
         }
+        .map(\.item)
+    }
+
+    /// 同一個螢幕上的其他視窗，一樣用名稱固定排序。
+    private func makeOtherItems() -> [TaskSidebarView.Item] {
+        otherWindows.compactMap { window in
+            guard let app = NSRunningApplication(processIdentifier: window.pid), let path = app.bundleURL?.path else { return nil }
+            return TaskSidebarView.Item(
+                id: .window(window.id),
+                kind: .other(appPath: path),
+                name: app.localizedName ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
+                quota: [],
+                title: window.title
+            )
+        }
+        .sorted { ($0.name, $0.id) < ($1.name, $1.id) }
     }
 
     /// 每個視窗一格；整個實例一個視窗都沒有時留一格。

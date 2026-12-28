@@ -70,10 +70,17 @@ final class TaskWindowService: Sendable {
     private static let actionTimeout: Float = 1.5
     /// 比這小的多半是浮動面板或彈出視窗，不接手。
     private static let minimumSize = CGSize(width: 300, height: 200)
+    /// 其他 App 的視窗只是列出來方便切換，計算機那種小視窗也算。
+    private static let otherMinimumSize = CGSize(width: 150, height: 100)
+
+    private static func minimumSize(isOther: Bool) -> CGSize {
+        isOther ? otherMinimumSize : minimumSize
+    }
 
     /// 這些程序的一般視窗，各 App 同時讀。隱藏、最小化的也列（標成看不到），開始前就收起來的才不會漏掉；
-    /// 在別的桌面空間的 Accessibility 不給，要切過去之後才讀得到。`known` 是手上已經有視窗的程序。
-    func scan(pids: Set<pid_t>, known: Set<pid_t> = []) -> TaskWindowScan {
+    /// 在別的桌面空間的 Accessibility 不給，要切過去之後才讀得到。`known` 是手上已經有視窗的程序，
+    /// `others` 是 `pids` 裡不是 AI 工具的那些。
+    func scan(pids: Set<pid_t>, known: Set<pid_t> = [], others: Set<pid_t> = []) -> TaskWindowScan {
         guard !pids.isEmpty,
               let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return TaskWindowScan()
@@ -87,7 +94,8 @@ final class TaskWindowService: Sendable {
                   let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
             listed[pid, default: []].append((number, bounds))
-            if bounds.width >= Self.minimumSize.width, bounds.height >= Self.minimumSize.height {
+            let minimum = Self.minimumSize(isOther: others.contains(pid))
+            if bounds.width >= minimum.width, bounds.height >= minimum.height {
                 scan.unreadPIDs.insert(pid)
             }
             scan.listed[number] = (order, bounds)
@@ -102,13 +110,14 @@ final class TaskWindowService: Sendable {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, timeout)
             guard let elements = AXWindow.attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return }
+            let minimum = Self.minimumSize(isOther: others.contains(pid))
             var local: [(window: TaskWindow, element: AXUIElement)] = []
             for element in elements {
                 // 不依賴視窗物件沿用 App 的逾時，各自設；沒設時是系統預設的好幾秒，一個忙碌的 App 就拖住整輪掃描。
                 AXUIElementSetMessagingTimeout(element, timeout)
                 guard (AXWindow.attribute(element, kAXSubroleAttribute) as? String) == kAXStandardWindowSubrole,
                       let frame = AXWindow.frame(of: element),
-                      frame.width >= Self.minimumSize.width, frame.height >= Self.minimumSize.height else { continue }
+                      frame.width >= minimum.width, frame.height >= minimum.height else { continue }
                 let entries = onScreen[pid] ?? []
                 guard let number = AXWindow.windowID(of: element) ?? entries.first(where: { entry in
                     Self.matches(entry.frame, frame) && !local.contains { $0.window.id == entry.number }
@@ -137,6 +146,26 @@ final class TaskWindowService: Sendable {
         }
         scan.unreadPIDs.subtract(scan.windows.map(\.pid))
         return scan
+    }
+
+    /// 在這個螢幕上有視窗的其他 App（被蓋住的也算）。`excluded` 是已經當成 AI 工具在管的程序。
+    /// AI 工具剛開、`ps` 還沒判定到的那幾秒不能先當成其他 App 列出來，所以連它們的 bundle id 一起排除。
+    func otherPIDs(on screen: CGRect, excluding excluded: Set<pid_t>) -> Set<pid_t> {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let pids = info.compactMap { entry -> pid_t? in
+            guard (entry[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = entry[kCGWindowOwnerPID as String] as? pid_t, !excluded.contains(pid), pid != getpid(),
+                  let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  bounds.width >= Self.otherMinimumSize.width, bounds.height >= Self.otherMinimumSize.height,
+                  bounds.intersects(screen) else { return nil }
+            return pid
+        }
+        let managed = Set(PlatformKind.allCases.flatMap(ExecutableLocatorService.bundleIdentifiers))
+        return Set(pids).filter { pid in
+            guard let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { return false }
+            return app.bundleIdentifier.map { !managed.contains($0) } ?? true
+        }
     }
 
     /// 已經結束的程序不用再問，也不必等 `ps` 重新判定。

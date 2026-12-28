@@ -79,6 +79,16 @@ final class InstanceManager {
         instance.id == Self.defaultID(for: instance.platform)
     }
 
+    /// 這個實例的對話紀錄放在哪裡。Antigravity 整台 Mac 共用一份。
+    func conversationDirectory(for instance: Instance) -> URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return switch instance.platform {
+        case .claude: service.claudeDataDirectory(for: instance, isDefault: isDefault(instance))
+        case .codex: isDefault(instance) ? home.appending(path: ".codex") : URL(fileURLWithPath: instance.profileDirectory)
+        case .antigravity: home.appending(path: ".gemini/antigravity")
+        }
+    }
+
     /// 給 `AccountManager` 偵測各實例登入的帳號。Codex 預設實例（`~/.codex`）由本機匯入處理，不列在這裡；
     /// Antigravity 整台 Mac 只有一份登入，也不列。
     func credentialSources() -> [InstanceCredentialSource] {

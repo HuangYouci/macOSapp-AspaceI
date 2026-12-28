@@ -1,14 +1,20 @@
 import CoreGraphics
 
 /// 任務管理的版面：左邊側欄，右邊是放大的工作區，中間的縫是拖曳把手。座標同 Accessibility（左上角原點、y 向下）。
-/// `preferred` 是使用者拖出來的側欄寬度，沒拖過是 nil。
+/// `preferred` 是使用者拖出來的側欄寬度，沒拖過是 nil；比 `collapseThreshold` 窄就是收成一條。
 enum TaskModeLayout {
-    static let defaultSidebarWidth: CGFloat = 220
+    static let defaultSidebarWidth: CGFloat = 300
     /// 沒拖過時，側欄最多佔螢幕可用寬度的這個比例，小螢幕上工作區才不會被擠掉太多。
     static let defaultSidebarRatio: CGFloat = 0.2
-    /// 再窄，額度與倒數就擠不進同一行。
-    static let minSidebarWidth: CGFloat = 150
-    static let maxSidebarWidth: CGFloat = 480
+    /// 再窄，縮圖旁邊就放不下名稱與額度。
+    static let minSidebarWidth: CGFloat = 224
+    static let maxSidebarWidth: CGFloat = 640
+    /// 收成一條時的寬度，只放圖示、簡稱、狀態與額度線。
+    static let collapsedSidebarWidth: CGFloat = 64
+    /// 拖到比這窄就收成一條；在這與 `minSidebarWidth` 之間停在最窄，手稍微過頭不會馬上收起來。
+    static let collapseThreshold: CGFloat = 180
+    /// 收起來之後往右拖超過這麼多就展開。
+    static let expandDistance: CGFloat = 24
     static let maxSidebarRatio: CGFloat = 0.4
     static let margin: CGFloat = 8
     /// 掃描與 Accessibility 讀回來的座標可能差到小數點，有的 App 會自己取整，判斷「同一個位置」時容許的誤差。
@@ -16,10 +22,21 @@ enum TaskModeLayout {
 
     static func sidebarWidth(in visible: CGRect, preferred: CGFloat? = nil) -> CGFloat {
         guard let preferred else {
-            return min(defaultSidebarWidth, (visible.width * defaultSidebarRatio).rounded())
+            return max(min(defaultSidebarWidth, (visible.width * defaultSidebarRatio).rounded()), minSidebarWidth)
         }
+        guard preferred >= collapseThreshold else { return collapsedSidebarWidth }
         let limit = max(minSidebarWidth, min(maxSidebarWidth, visible.width * maxSidebarRatio))
         return min(max(preferred, minSidebarWidth), limit).rounded()
+    }
+
+    static func isCollapsed(_ width: CGFloat) -> Bool {
+        width < collapseThreshold
+    }
+
+    /// 拖到 `dragged` 這個寬度時側欄該多寬。從收起來的狀態拉開時回到原本的寬度 `expanded`，再拉更開才跟著滑鼠走。
+    static func preferredWidth(dragged: CGFloat, startedCollapsed: Bool, expanded: CGFloat) -> CGFloat {
+        guard startedCollapsed else { return dragged }
+        return dragged < collapsedSidebarWidth + expandDistance ? collapsedSidebarWidth : max(dragged, expanded)
     }
 
     static func sidebarFrame(in visible: CGRect, preferred: CGFloat? = nil) -> CGRect {

@@ -23,8 +23,10 @@ struct TaskModeTests {
     @Test("小螢幕的側欄依比例縮小，不會吃掉工作區")
     func narrowLayout() {
         let narrow = CGRect(x: 0, y: 0, width: 800, height: 600)
-        #expect(TaskModeLayout.sidebarWidth(in: narrow) == 160)
-        #expect(TaskModeLayout.mainFrame(in: narrow).width == 800 - 160 - TaskModeLayout.margin * 3)
+        #expect(TaskModeLayout.sidebarWidth(in: laptop) == 290)
+        // 再小也留得下縮圖旁邊的名稱與額度。
+        #expect(TaskModeLayout.sidebarWidth(in: narrow) == TaskModeLayout.minSidebarWidth)
+        #expect(TaskModeLayout.mainFrame(in: narrow).width == 800 - TaskModeLayout.minSidebarWidth - TaskModeLayout.margin * 3)
     }
 
     @Test("側欄與工作區都在螢幕可用範圍內、互不重疊")
@@ -148,7 +150,7 @@ struct TaskModeTests {
 
     @Test("拖出來的側欄寬度收在上下限內，工作區剛好填滿剩下的空間")
     func draggedWidth() {
-        for (preferred, expected) in [(300, 300), (20, TaskModeLayout.minSidebarWidth), (2000, TaskModeLayout.maxSidebarWidth)] as [(CGFloat, CGFloat)] {
+        for (preferred, expected) in [(360, 360), (190, TaskModeLayout.minSidebarWidth), (2000, TaskModeLayout.maxSidebarWidth), (120, TaskModeLayout.collapsedSidebarWidth)] as [(CGFloat, CGFloat)] {
             let sidebar = TaskModeLayout.sidebarFrame(in: wide, preferred: preferred)
             let main = TaskModeLayout.mainFrame(in: wide, preferred: preferred)
             #expect(sidebar.width == expected)
@@ -157,6 +159,17 @@ struct TaskModeTests {
         }
         // 大螢幕上拖的寬度換到小螢幕時不會吃掉工作區。
         #expect(TaskModeLayout.sidebarWidth(in: CGRect(x: 0, y: 0, width: 800, height: 600), preferred: 480) == 320)
+    }
+
+    @Test("拖到很窄收成一條；從收起來拉開先回到原本的寬度，再拉才跟著滑鼠")
+    func collapsing() {
+        let expanded: CGFloat = 340
+        #expect(TaskModeLayout.isCollapsed(TaskModeLayout.sidebarWidth(in: wide, preferred: 150)))
+        #expect(!TaskModeLayout.isCollapsed(TaskModeLayout.sidebarWidth(in: wide, preferred: 200)))
+        #expect(TaskModeLayout.preferredWidth(dragged: 150, startedCollapsed: false, expanded: expanded) == 150)
+        #expect(TaskModeLayout.preferredWidth(dragged: 70, startedCollapsed: true, expanded: expanded) == TaskModeLayout.collapsedSidebarWidth)
+        #expect(TaskModeLayout.preferredWidth(dragged: 120, startedCollapsed: true, expanded: expanded) == expanded)
+        #expect(TaskModeLayout.preferredWidth(dragged: 500, startedCollapsed: true, expanded: expanded) == 500)
     }
 
     @Test("拖工作區視窗的左邊緣時側欄跟著變寬變窄，移動視窗或拖別的邊不算")
@@ -227,7 +240,7 @@ struct TaskModeTests {
         #expect(fit.aligned == [1])
         fit.targetChanged()
         #expect(fit.aligned.isEmpty)
-        _ = fit.windowsToFit(window, target: TaskModeLayout.mainFrame(in: wide, preferred: 300)) { _ in false }
+        _ = fit.windowsToFit(window, target: TaskModeLayout.mainFrame(in: wide, preferred: 360)) { _ in false }
         #expect(fit.aligned.isEmpty)
     }
 

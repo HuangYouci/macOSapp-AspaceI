@@ -31,6 +31,18 @@ enum QuotaCountdown {
         return "\(second)\(units.second)"
     }
 
+    /// 側欄用的：不寫秒，免得每秒都在跳；不到一分鐘算一分。`isShort` 只寫最大的單位，給欄位窄的地方。
+    static func calmText(until resetsAt: Date, now: Date = .now, isShort: Bool = false, units: Units = .localized) -> String? {
+        let remaining = Int(resetsAt.timeIntervalSince(now).rounded(.down))
+        guard remaining > 0 else { return nil }
+        let day = remaining / 86_400
+        let hour = remaining % 86_400 / 3_600
+        let minute = remaining % 3_600 / 60
+        if day > 0 { return join(day, units.day, isShort ? 0 : hour, units.hour, units) }
+        if hour > 0 { return join(hour, units.hour, isShort ? 0 : minute, units.minute, units) }
+        return "\(max(minute, 1))\(units.minute)"
+    }
+
     private static func join(_ value: Int, _ unit: String, _ trailingValue: Int, _ trailingUnit: String, _ units: Units) -> String {
         guard trailingValue > 0 else { return "\(value)\(unit)" }
         return "\(value)\(unit)\(units.separator)\(trailingValue)\(trailingUnit)"
